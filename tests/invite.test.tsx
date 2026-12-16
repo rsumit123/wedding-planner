@@ -96,7 +96,7 @@ it('lets organisers copy or WhatsApp each guest’s invite link and see RSVP tot
   vi.spyOn(api, 'tasks').mockResolvedValue([]);
   vi.spyOn(api, 'events').mockResolvedValue([tilak, wedding]);
   vi.spyOn(api, 'summary').mockResolvedValue({ total: 1, bride_total: 0, groom_total: 1, events: [] });
-  vi.spyOn(api, 'guests').mockResolvedValue([{ id: 9, name: 'Satyam', side: 'groom', phone: null, note: '', all_events: true, event_ids: [1, 3], token: 'abc123token', rsvps: { 1: { status: 'accepted', guests_count: 3 }, 3: { status: 'pending', guests_count: 0 } } }]);
+  vi.spyOn(api, 'guests').mockResolvedValue([{ id: 9, name: 'Satyam', side: 'groom', phone: null, note: 'Veg thali please', all_events: true, event_ids: [1, 3], token: 'abc123token', rsvps: { 1: { status: 'accepted', guests_count: 3 }, 3: { status: 'pending', guests_count: 0 } } }]);
   vi.spyOn(api, 'rsvpSummary').mockResolvedValue([{ event_id: 1, name: 'Lagan & Tilak', date: '2027-02-22', accepted: 1, declined: 0, pending: 0, headcount: 3 }]);
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
@@ -107,6 +107,7 @@ it('lets organisers copy or WhatsApp each guest’s invite link and see RSVP tot
   const share = screen.getByRole('link', { name: 'Share invite with Satyam on WhatsApp' });
   expect(decodeURIComponent(share.getAttribute('href')!)).toContain('https://wedding.skdev.one/i/abc123token');
   expect(screen.getByText(/Coming to 1 \(3 people\)/)).toBeVisible();
+  expect(screen.getByText('“Veg thali please”')).toBeVisible();
   await waitFor(() => expect(screen.getByText('RSVPs so far')).toBeVisible());
   expect(screen.getByText(/1 yes · 0 no · 0 waiting/)).toBeVisible();
 });

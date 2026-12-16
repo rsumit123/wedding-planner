@@ -15,7 +15,8 @@ export function sceneSupport(): { ok: boolean; quality: Quality } {
   const cores = nav.hardwareConcurrency ?? 4;
   if (memory < 2 || cores < 3) return { ok: false, quality: 'low' };
   const small = window.innerWidth < 760;
-  return { ok: true, quality: memory >= 6 && cores >= 6 && !small ? 'high' : small || memory < 4 ? 'low' : 'medium' };
+  // Phones start at medium (antialiased); the in-scene watchdog steps down if frames drop.
+  return { ok: true, quality: memory >= 6 && cores >= 6 && !small ? 'high' : memory < 4 ? 'low' : 'medium' };
 }
 
 type Props = { progress: MutableRefObject<number>; celebrate: number };

@@ -23,18 +23,18 @@
 .mandap-static { position: absolute; inset: 0; transition: opacity 1.4s ease; overflow: hidden;
   background: radial-gradient(90% 55% at 50% 64%, #a8452c 0%, #5a1a2a 38%, #250b1d 70%, #12060f 100%); }
 .mandap-static span { position: absolute; display: block; }
-.ms-glow { left: 50%; top: 58%; width: 70vmin; height: 70vmin; transform: translate(-50%, -50%);
+.ms-glow { left: 50%; top: 74%; width: 70vmin; height: 70vmin; transform: translate(-50%, -50%);
   background: radial-gradient(circle, rgba(255, 190, 110, .55), rgba(255, 120, 60, .12) 45%, transparent 70%); }
-.ms-canopy { left: 50%; top: 22%; width: min(78vw, 560px); height: min(22vw, 150px); transform: translateX(-50%);
+.ms-canopy { left: 50%; top: 52%; width: min(78vw, 560px); height: min(22vw, 150px); transform: translateX(-50%);
   background: linear-gradient(180deg, #c42a30, #8a1520); clip-path: polygon(50% 0, 100% 78%, 96% 100%, 4% 100%, 0 78%);
   box-shadow: 0 0 0 3px #e3b45a inset; }
-.ms-pillar { top: calc(22% + min(22vw, 150px)); bottom: 22%; width: min(4vw, 26px);
+.ms-pillar { top: calc(52% + min(22vw, 150px)); bottom: 12%; width: min(4vw, 26px);
   background: repeating-linear-gradient(180deg, #f6ead2 0 22px, #e3b45a 22px 26px);
   box-shadow: 0 0 24px rgba(255, 200, 120, .35); }
 .ms-pillar.left { left: calc(50% - min(36vw, 260px)); } .ms-pillar.right { right: calc(50% - min(36vw, 260px)); }
 .ms-lights { inset: 0; background-image: radial-gradient(circle, rgba(255, 214, 150, .95) 0 1.6px, transparent 2.6px);
-  background-size: 34px 38px; mask-image: linear-gradient(180deg, #000 0 48%, transparent 78%); opacity: .55; animation: ms-twinkle 5s ease-in-out infinite alternate; }
-.ms-floor { left: 0; right: 0; bottom: 0; height: 24%; background: radial-gradient(60% 90% at 50% 0, #7a1820, #2a0c12 70%); }
+  background-size: 34px 38px; mask-image: linear-gradient(180deg, transparent 0 40%, #000 52% 70%, transparent 88%); -webkit-mask-image: linear-gradient(180deg, transparent 0 40%, #000 52% 70%, transparent 88%); opacity: .55; animation: ms-twinkle 5s ease-in-out infinite alternate; }
+.ms-floor { left: 0; right: 0; bottom: 0; height: 14%; background: radial-gradient(60% 90% at 50% 0, #7a1820, #2a0c12 70%); }
 @keyframes ms-twinkle { to { opacity: .3; background-position: 6px 4px; } }
 
 /* header */

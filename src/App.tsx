@@ -997,6 +997,7 @@ function GuestManager() {
                     {g.side === "bride" ? `Bride’s side` : `Groom’s side`}
                     {rsvpLabel(g) && ` · ${rsvpLabel(g)}`}
                   </small>
+                  {g.note && <em className="guest-note">“{g.note}”</em>}
                 </span>
                 <span className="guest-row-actions">
                   <b>{g.side === "bride" ? "Bride" : "Groom"}</b>

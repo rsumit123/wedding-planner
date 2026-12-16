@@ -374,6 +374,9 @@ export function createMandapScene(host: HTMLElement, opts: Options): MandapHandl
   resize();
   window.addEventListener('resize', resize);
 
+  // A background tab produces no frames but time still passes; restart the perf window when we come back.
+  const onVisibility = () => { if (!document.hidden && frames > 0) { frames = 0; clock.getDelta(); } };
+  document.addEventListener('visibilitychange', onVisibility);
   const pointer = new THREE.Vector2();
   const onPointer = (e: PointerEvent) => pointer.set(e.clientX / window.innerWidth - 0.5, e.clientY / window.innerHeight - 0.5);
   window.addEventListener('pointermove', onPointer, { passive: true });
@@ -389,9 +392,11 @@ export function createMandapScene(host: HTMLElement, opts: Options): MandapHandl
     renderer.setPixelRatio(1); petalCount = Math.min(petalCount, 60); petals.count = petalCount; setupBloom(); resize();
   };
 
+  const forceSlow = /[?&]mandap=slow\b/.test(window.location.search);
   const tick = () => {
     raf = requestAnimationFrame(tick);
     if (document.hidden) return;
+    if (forceSlow && frames > 45) { downgraded = true; opts.onTooSlow(); return; }
     const dt = Math.min(clock.getDelta(), 0.1); const t = clock.elapsedTime; frames++;
 
     smooth += (opts.getProgress() - smooth) * Math.min(1, dt * 3.2);
@@ -443,7 +448,7 @@ export function createMandapScene(host: HTMLElement, opts: Options): MandapHandl
     dispose: () => {
       if (disposed) return; disposed = true;
       cancelAnimationFrame(raf);
-      window.removeEventListener('resize', resize); window.removeEventListener('pointermove', onPointer);
+      window.removeEventListener('resize', resize); window.removeEventListener('pointermove', onPointer); document.removeEventListener('visibilitychange', onVisibility);
       composer?.dispose(); disposables.forEach((x) => x.dispose()); petals.dispose(); resting.dispose(); flowers.dispose();
       renderer.dispose(); renderer.forceContextLoss(); renderer.domElement.remove();
     },
