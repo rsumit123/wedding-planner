@@ -88,8 +88,18 @@ def startup():
         if event_side_added:
             for event in s.scalars(select(Event)): event.side = 'groom' if event.slug == 'reception' else 'both'
             s.commit()
+        dedupe_invitation_events(s)
         if not s.scalar(select(Event.id).limit(1)):
             s.add_all([Event(slug=a,name=b,event_date=date.fromisoformat(c),time_note=d) for a,b,c,d in EVENTS]); s.commit()
+def dedupe_invitation_events(s):
+    # The old Vidai->Wedding merge left some invitations with the same event twice; keep one row, preferring an answered one.
+    seen={}
+    for row in s.scalars(select(InvitationEvent).order_by(InvitationEvent.id)):
+        key=(row.invitation_id,row.event_id); keep=seen.get(key)
+        if keep is None: seen[key]=row; continue
+        if keep.status=='pending' and row.status!='pending': s.delete(keep); seen[key]=row
+        else: s.delete(row)
+    s.commit()
 def db():
     s=SessionLocal()
     try: yield s
@@ -319,7 +329,7 @@ def delete_attachment(attachment_id:int,name:str=Depends(user),s:Session=Depends
 @app.post('/invitations')
 def invite(data:InvitationIn,name:str=Depends(user),s:Session=Depends(db)):
     if not s.get(Guest,data.guest_id): raise HTTPException(404,'Guest not found')
-    ids=[e.id for e in s.scalars(select(Event))] if data.all_events else data.event_ids
+    ids=[e.id for e in s.scalars(select(Event))] if data.all_events else list(dict.fromkeys(data.event_ids))
     if not ids: raise HTTPException(422,'Select at least one event')
     i=Invitation(guest_id=data.guest_id,token=uuid4().hex,all_events=data.all_events);s.add(i);s.flush();s.add_all([InvitationEvent(invitation_id=i.id,event_id=x) for x in ids]);s.commit();audit(s,name,'Created invitation');return {'id':i.id,'token':i.token}
 @app.get('/rsvp/{token}')

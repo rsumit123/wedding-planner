@@ -97,3 +97,20 @@ def test_editing_a_guest_with_several_old_invitations_merges_into_newest_link():
         events = {e['id']: e['status'] for e in client.get(f'/rsvp/{new}').json()['events']}
         assert events == {a['id']: 'declined', b['id']: 'pending'}
         assert client.get(f'/rsvp/{old}').status_code == 404
+
+
+def test_duplicate_event_rows_from_old_merges_are_cleaned_up_keeping_answers():
+    from app.main import Invitation, InvitationEvent, SessionLocal, dedupe_invitation_events
+    with TestClient(app) as client:
+        login(client)
+        a = make_event(client, 'Dup', '2027-02-27')
+        guest = client.post('/guests', json={'name': 'Duplicate family'}).json()
+        token = client.post('/invitations', json={'guest_id': guest['id'], 'event_ids': [a['id'], a['id']]}).json()['token']
+        assert len(client.get(f'/rsvp/{token}').json()['events']) == 1  # duplicates in a request are ignored
+        with SessionLocal() as s:  # simulate the legacy duplicate, with the answer on the newer row
+            invitation_id = s.query(Invitation).filter_by(token=token).one().id
+            s.add(InvitationEvent(invitation_id=invitation_id, event_id=a['id'], status='accepted', guests_count=2)); s.commit()
+        assert len(client.get(f'/rsvp/{token}').json()['events']) == 2
+        with SessionLocal() as s: dedupe_invitation_events(s)
+        events = client.get(f'/rsvp/{token}').json()['events']
+        assert [(e['status'], e['guests_count']) for e in events] == [('accepted', 2)]
