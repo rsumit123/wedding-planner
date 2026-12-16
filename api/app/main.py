@@ -20,6 +20,8 @@ DB_PATH = os.getenv('DATABASE_URL', 'sqlite:///./data/wedding.db')
 USERNAME = os.getenv('ORGANIZER_USERNAME', 'sumit-puja')
 PASSWORD = os.getenv('ORGANIZER_PASSWORD', '')
 SECRET = os.getenv('SESSION_SECRET', 'change-me-before-deploy')
+CORS_ORIGINS = [o.strip() for o in os.getenv('CORS_ORIGINS', 'https://wedding.skdev.one').split(',') if o.strip()]
+MAX_PARTY = 20
 engine = create_engine(DB_PATH, connect_args={'check_same_thread': False})
 SessionLocal = sessionmaker(bind=engine)
 pwd = CryptContext(schemes=['bcrypt'], deprecated='auto')
@@ -35,7 +37,7 @@ class Guest(Base):
 class Invitation(Base):
     __tablename__ = 'invitations'; id: Mapped[int] = mapped_column(primary_key=True); guest_id: Mapped[int] = mapped_column(ForeignKey('guests.id')); token: Mapped[str] = mapped_column(String, unique=True); all_events: Mapped[bool] = mapped_column(Boolean, default=False)
 class InvitationEvent(Base):
-    __tablename__ = 'invitation_events'; id: Mapped[int] = mapped_column(primary_key=True); invitation_id: Mapped[int] = mapped_column(ForeignKey('invitations.id')); event_id: Mapped[int] = mapped_column(ForeignKey('events.id')); status: Mapped[str] = mapped_column(String, default='pending')
+    __tablename__ = 'invitation_events'; id: Mapped[int] = mapped_column(primary_key=True); invitation_id: Mapped[int] = mapped_column(ForeignKey('invitations.id')); event_id: Mapped[int] = mapped_column(ForeignKey('events.id')); status: Mapped[str] = mapped_column(String, default='pending'); guests_count: Mapped[int] = mapped_column(Integer, default=0)
 class Activity(Base):
     __tablename__ = 'activity'; id: Mapped[int] = mapped_column(primary_key=True); actor: Mapped[str] = mapped_column(String); action: Mapped[str] = mapped_column(String); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 class Vendor(Base):
@@ -53,14 +55,14 @@ class InvitationIn(BaseModel): guest_id: int; all_events: bool = False; event_id
 class GuestUpdateIn(BaseModel): name: str = Field(min_length=1, max_length=160); side: Literal['bride','groom']; all_events: bool = False; event_ids: list[int] = []
 class VendorIn(BaseModel): name: str = Field(min_length=1, max_length=160); category: str = Field(min_length=1, max_length=80); phone: str = Field(default='', max_length=60); side: Literal['bride','groom','both'] = 'both'; amount: int = Field(ge=0); paid_amount: int = Field(ge=0)
 class EventIn(BaseModel): name: str = Field(min_length=1, max_length=120); date: date; time_note: str = Field(default='', max_length=120); venue: str = Field(default='', max_length=200); side: Literal['bride','groom','both'] = 'both'
-class RsvpIn(BaseModel): statuses: dict[int, Literal['pending','accepted','declined']]; note: str|None = None
+class RsvpIn(BaseModel): statuses: dict[int, Literal['pending','accepted','declined']]; counts: dict[int, int] = {}; note: str|None = Field(default=None, max_length=1000)
 class GalleryFileIn(BaseModel): filename: str = Field(min_length=1, max_length=255); mime_type: Literal['image/jpeg','image/png','image/webp']; size_bytes: int = Field(gt=0, le=25 * 1024 * 1024)
 class GalleryUploadIn(BaseModel): event_id: int; files: list[GalleryFileIn] = Field(min_length=1, max_length=30)
 class GalleryPhotoIn(GalleryFileIn): key: str = Field(min_length=1, max_length=600)
 class GalleryConfirmIn(BaseModel): event_id: int; photos: list[GalleryPhotoIn] = Field(min_length=1, max_length=30)
 
 app = FastAPI(title='Sumit & Puja Wedding API')
-app.add_middleware(CORSMiddleware, allow_origins=['https://wedding.skdev.one'], allow_credentials=True, allow_methods=['GET','POST','PATCH','DELETE','OPTIONS'], allow_headers=['Content-Type'])
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=['GET','POST','PATCH','DELETE','OPTIONS'], allow_headers=['Content-Type'])
 EVENTS = [('tilak','Lagan & Tilak','2026-11-28',''),('haldi','Haldi & Matkor','2026-11-30',''),('wedding','Wedding ceremony','2026-12-01','After 1:06 PM'),('reception','Reception party','2026-12-03','')]
 
 @app.on_event('startup')
@@ -70,6 +72,8 @@ def startup():
         guest_columns = {row[1] for row in connection.exec_driver_sql('PRAGMA table_info(guests)')}
         event_columns = {row[1] for row in connection.exec_driver_sql('PRAGMA table_info(events)')}
         vendor_columns = {row[1] for row in connection.exec_driver_sql('PRAGMA table_info(vendors)')}
+        invitation_event_columns = {row[1] for row in connection.exec_driver_sql('PRAGMA table_info(invitation_events)')}
+        if 'guests_count' not in invitation_event_columns: connection.exec_driver_sql("ALTER TABLE invitation_events ADD COLUMN guests_count INTEGER NOT NULL DEFAULT 0")
         if 'side' not in guest_columns: connection.exec_driver_sql("ALTER TABLE guests ADD COLUMN side VARCHAR NOT NULL DEFAULT 'groom'")
         if 'venue' not in event_columns: connection.exec_driver_sql("ALTER TABLE events ADD COLUMN venue VARCHAR NOT NULL DEFAULT ''")
         event_side_added = 'side' not in event_columns
@@ -178,9 +182,11 @@ def update_task(task_id:int,data:TaskUpdateIn,name:str=Depends(user),s:Session=D
 def guests(_:str=Depends(user),s:Session=Depends(db)):
     result=[]
     for g in s.scalars(select(Guest).order_by(Guest.name)):
-        invitations=list(s.scalars(select(Invitation).where(Invitation.guest_id == g.id))); invitation_ids=[i.id for i in invitations]
-        event_ids=sorted(set(s.scalars(select(InvitationEvent.event_id).where(InvitationEvent.invitation_id.in_(invitation_ids))).all())) if invitation_ids else []
-        result.append({'id':g.id,'name':g.name,'side':g.side,'phone':g.phone,'note':g.note,'all_events':any(i.all_events for i in invitations),'event_ids':event_ids})
+        invitations=list(s.scalars(select(Invitation).where(Invitation.guest_id == g.id).order_by(Invitation.id))); invitation_ids=[i.id for i in invitations]
+        rows=list(s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id.in_(invitation_ids)))) if invitation_ids else []
+        event_ids=sorted({r.event_id for r in rows})
+        rsvps={r.event_id:{'status':r.status,'guests_count':r.guests_count} for r in rows}
+        result.append({'id':g.id,'name':g.name,'side':g.side,'phone':g.phone,'note':g.note,'all_events':any(i.all_events for i in invitations),'event_ids':event_ids,'token':invitations[-1].token if invitations else None,'rsvps':rsvps})
     return result
 @app.post('/guests')
 def add_guest(data:GuestIn,name:str=Depends(user),s:Session=Depends(db)):
@@ -192,12 +198,19 @@ def update_guest(guest_id:int,data:GuestUpdateIn,name:str=Depends(user),s:Sessio
     ids=[event.id for event in s.scalars(select(Event))] if data.all_events else data.event_ids
     if not ids: raise HTTPException(422,'Select at least one event')
     guest.name=data.name; guest.side=data.side
-    invitations=list(s.scalars(select(Invitation).where(Invitation.guest_id == guest.id)))
-    for invitation in invitations:
-        for invitation_event in s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id == invitation.id)): s.delete(invitation_event)
-        s.delete(invitation)
-    invitation=Invitation(guest_id=guest.id,token=uuid4().hex,all_events=data.all_events); s.add(invitation); s.flush(); s.add_all([InvitationEvent(invitation_id=invitation.id,event_id=event_id) for event_id in ids]); s.commit(); audit(s,name,f'Updated guest: {guest.name}')
-    return {'id':guest.id,'name':guest.name,'side':guest.side,'phone':guest.phone,'note':guest.note,'all_events':data.all_events,'event_ids':sorted(set(ids))}
+    # Keep the guest's existing link working: reuse the newest invitation, fold any older ones into it, and only add/remove event rows.
+    invitations=list(s.scalars(select(Invitation).where(Invitation.guest_id == guest.id).order_by(Invitation.id)))
+    if invitations: invitation=invitations[-1]
+    else: invitation=Invitation(guest_id=guest.id,token=uuid4().hex); s.add(invitation); s.flush()
+    invitation.all_events=data.all_events; wanted=set(ids); kept={}
+    rows=list(s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id.in_([i.id for i in invitations])).order_by(InvitationEvent.invitation_id.desc()))) if invitations else []
+    for row in rows:
+        if row.event_id in wanted and row.event_id not in kept: row.invitation_id=invitation.id; kept[row.event_id]=row
+        else: s.delete(row)
+    for old in invitations:
+        if old.id != invitation.id: s.delete(old)
+    s.add_all([InvitationEvent(invitation_id=invitation.id,event_id=event_id) for event_id in wanted - set(kept)]); s.commit(); audit(s,name,f'Updated guest: {guest.name}')
+    return {'id':guest.id,'name':guest.name,'side':guest.side,'phone':guest.phone,'note':guest.note,'all_events':data.all_events,'event_ids':sorted(wanted),'token':invitation.token}
 @app.get('/guest-summary')
 def guest_summary(_:str=Depends(user),s:Session=Depends(db)):
     guests = list(s.scalars(select(Guest)))
@@ -313,15 +326,28 @@ def invite(data:InvitationIn,name:str=Depends(user),s:Session=Depends(db)):
 def get_rsvp(token:str,s:Session=Depends(db)):
     i=s.scalar(select(Invitation).where(Invitation.token==token));
     if not i: raise HTTPException(404,'Invitation not found')
-    g=s.get(Guest,i.guest_id); rows=s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id==i.id)).all(); return {'guest_name':g.name,'note':g.note,'events':[dict(event_json(s.get(Event,r.event_id),s),status=r.status) for r in rows]}
+    g=s.get(Guest,i.guest_id); rows=s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id==i.id)).all()
+    events=[dict(event_json(e,s),status=r.status,guests_count=r.guests_count) for r in rows if (e:=s.get(Event,r.event_id))]
+    return {'guest_name':g.name,'note':g.note,'events':sorted(events,key=lambda e:(e['date'],e['id']))}
 @app.post('/rsvp/{token}')
 def post_rsvp(token:str,data:RsvpIn,s:Session=Depends(db)):
     i=s.scalar(select(Invitation).where(Invitation.token==token));
     if not i: raise HTTPException(404,'Invitation not found')
     rows=s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id==i.id)).all(); allowed={r.event_id:r for r in rows}
-    if not set(data.statuses).issubset(allowed): raise HTTPException(403,'Event not invited')
-    for event_id,status in data.statuses.items(): allowed[event_id].status=status
-    if data.note is not None: s.get(Guest,i.guest_id).note=data.note
-    s.commit(); return {'ok':True}
+    if not set(data.statuses).issubset(allowed) or not set(data.counts).issubset(allowed): raise HTTPException(403,'Event not invited')
+    if any(c < 0 or c > MAX_PARTY for c in data.counts.values()): raise HTTPException(422,f'Party size must be between 0 and {MAX_PARTY}')
+    for event_id,status in data.statuses.items():
+        row=allowed[event_id]; row.status=status
+        row.guests_count=(data.counts.get(event_id) or 1) if status=='accepted' else 0
+    guest=s.get(Guest,i.guest_id)
+    if data.note is not None: guest.note=data.note.strip()
+    s.commit(); audit(s,guest.name,f'RSVP from {guest.name}'); return {'ok':True}
+@app.get('/rsvp-summary')
+def rsvp_summary(_:str=Depends(user),s:Session=Depends(db)):
+    result=[]
+    for e in s.scalars(select(Event).order_by(Event.event_date,Event.id)):
+        rows=list(s.scalars(select(InvitationEvent).where(InvitationEvent.event_id==e.id)))
+        result.append({'event_id':e.id,'name':e.name,'date':e.event_date.isoformat(),'accepted':sum(r.status=='accepted' for r in rows),'declined':sum(r.status=='declined' for r in rows),'pending':sum(r.status=='pending' for r in rows),'headcount':sum(r.guests_count for r in rows if r.status=='accepted')})
+    return result
 @app.get('/activity')
 def activity(_:str=Depends(user),s:Session=Depends(db)): return [{'actor':a.actor,'action':a.action,'created_at':a.created_at.isoformat()} for a in s.scalars(select(Activity).order_by(Activity.created_at.desc()))]
