@@ -1,17 +1,23 @@
-const API = 'https://wedding-api.skdev.one';
+const API = (import.meta.env.VITE_API_URL as string | undefined) ?? 'https://wedding-api.skdev.one';
 
 export type Attachment = { id: number; filename: string; mime_type: string; url: string };
 export type ApiTask = { id: number; title: string; assignee_name: string | null; due_date: string | null; event_id: number | null; status: 'open' | 'done' };
-export type ApiGuest = { id: number; name: string; side: 'bride' | 'groom'; phone: string | null; note: string; all_events: boolean; event_ids: number[] };
+export type RsvpStatus = 'pending' | 'accepted' | 'declined';
+export type ApiGuest = { id: number; name: string; side: 'bride' | 'groom'; phone: string | null; note: string; all_events: boolean; event_ids: number[]; token?: string | null; rsvps?: Record<string, { status: RsvpStatus; guests_count: number }> };
 export type ApiEvent = { id: number; slug: string; name: string; date: string; time_note: string; venue: string; side: 'bride' | 'groom' | 'both'; attachments: Attachment[] };
 export type GuestSummary = { total: number; bride_total: number; groom_total: number; events: Array<ApiEvent & { guest_count: number }> };
 export type ApiVendor = { id: number; name: string; category: string; phone: string; side: 'bride' | 'groom' | 'both'; amount: number; paid_amount: number; attachments: Attachment[] };
+export type RsvpEvent = ApiEvent & { status: RsvpStatus; guests_count: number };
+export type RsvpInvite = { guest_name: string; note: string; events: RsvpEvent[] };
+export type RsvpSummaryRow = { event_id: number; name: string; date: string; accepted: number; declined: number; pending: number; headcount: number };
+export class NotFoundError extends Error {}
 export type BudgetSummary = { planned_total: number; paid_total: number; due_total: number };
 export type GalleryPhoto = { id: number; event_id: number; event_name: string; event_slug: string; filename: string; mime_type: string; size_bytes: number; url: string };
 export type GalleryUpload = { key: string; upload_url: string; filename: string; mime_type: string; size_bytes: number };
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${API}${path}`, { credentials: 'include', headers: { 'Content-Type': 'application/json', ...(init.headers ?? {}) }, ...init });
+  if (response.status === 404) throw new NotFoundError('Not found');
   if (!response.ok) throw new Error(response.status === 401 ? 'Please sign in to manage the planner.' : 'Could not save your change.');
   return response.json() as Promise<T>;
 }
@@ -74,5 +80,8 @@ export const api = {
   prepareGalleryUploads: (eventId: number, files: File[]) => request<{ uploads: GalleryUpload[] }>('/gallery/uploads', { method: 'POST', body: JSON.stringify({ event_id: eventId, files: files.map((file) => ({ filename: file.name, mime_type: file.type, size_bytes: file.size })) }) }),
   uploadGalleryFile: (upload: GalleryUpload, file: File, onProgress: (percent: number) => void) => putToStorage(upload.upload_url, file, onProgress),
   confirmGalleryUploads: (eventId: number, uploads: GalleryUpload[]) => request<GalleryPhoto[]>('/gallery/confirm', { method: 'POST', body: JSON.stringify({ event_id: eventId, photos: uploads.map(({ key, filename, mime_type, size_bytes }) => ({ key, filename, mime_type, size_bytes })) }) }),
+  rsvp: (token: string) => request<RsvpInvite>(`/rsvp/${encodeURIComponent(token)}`),
+  submitRsvp: (token: string, statuses: Record<number, RsvpStatus>, counts: Record<number, number>, note: string) => request<{ ok: boolean }>(`/rsvp/${encodeURIComponent(token)}`, { method: 'POST', body: JSON.stringify({ statuses, counts, note }) }),
+  rsvpSummary: () => request<RsvpSummaryRow[]>('/rsvp-summary'),
   deleteGalleryPhoto: (id: number) => request<{ ok: boolean }>(`/gallery/${id}`, { method: 'DELETE' }),
 };

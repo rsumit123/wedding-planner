@@ -1,9 +1,10 @@
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterEach, vi } from 'vitest';
+import { afterEach, beforeEach, vi } from 'vitest';
 import App from '../src/App';
 import { api, type Attachment } from '../src/api';
 
+beforeEach(() => window.history.replaceState({}, '', '/'));
 afterEach(() => vi.restoreAllMocks());
 
 it('opens on the public invitation and moves to organiser login from its header', async () => {

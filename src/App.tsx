@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarDays,
+  Check,
   ChevronRight,
   CircleDollarSign,
-  MapPin,
+  Copy,
+  MessageCircle,
   Pencil,
   Plus,
   Trash2,
   UsersRound,
 } from "lucide-react";
-import couplePhoto from "./assets/sumit-puja-wedding.png";
+import couplePhoto from "./assets/sumit-puja-wedding.jpg";
 import { EventIcon, type EventIconKind } from "./components/EventIcon";
 import {
   api,
@@ -21,7 +23,11 @@ import {
   type BudgetSummary,
   type GuestSummary,
   type GalleryPhoto,
+  type RsvpSummaryRow,
 } from "./api";
+import { InviteSite } from "./invite/InviteSite";
+import { daysUntil, fullDate, weddingEvent, weddingStart } from "./invite/dates";
+import { inviteUrl, navigate, useRoute } from "./router";
 
 const nav = [
   "Today",
@@ -120,25 +126,19 @@ function Login({
 }
 
 export default function App() {
+  const route = useRoute();
   const [page, setPage] = useState("Today");
   const [entryView, setEntryView] = useState<"public" | "login" | "planner">(
     "public",
   );
+  const [authChecked, setAuthChecked] = useState(false);
   const [tasks, setTasks] = useState<UiTask[]>([]);
   const [events, setEvents] = useState<ApiEvent[]>([]);
   const [draft, setDraft] = useState("");
   const [signedIn, setSignedIn] = useState(false);
   const [error, setError] = useState("");
-  const days = useMemo(
-    () =>
-      Math.max(
-        0,
-        Math.ceil(
-          (new Date("2026-12-01T13:06:00").getTime() - Date.now()) / 86400000,
-        ),
-      ),
-    [],
-  );
+  const wedding = useMemo(() => weddingEvent(events), [events]);
+  const days = daysUntil(weddingStart(wedding));
   const load = async () => {
     const [remoteTasks, remoteEvents] = await Promise.all([
       api.tasks(),
@@ -151,9 +151,20 @@ export default function App() {
     api
       .me()
       .then(() => setSignedIn(true))
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => setAuthChecked(true));
   }, []);
+  useEffect(() => {
+    if (route.kind !== "planner") return;
+    if (signedIn && entryView === "public") {
+      setEntryView("planner");
+      setPage("Today");
+      load().catch((e) => setError((e as Error).message));
+    } else if (!signedIn && authChecked) setEntryView("login");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route.kind, signedIn, authChecked]);
   const openPlanner = async () => {
+    navigate("/planner");
     if (!signedIn) {
       setEntryView("login");
       return;
@@ -185,8 +196,17 @@ export default function App() {
       setError((e as Error).message);
     }
   };
-  if (entryView === "public" || page === "Public invite")
-    return <InvitePage onPlannerLogin={openPlanner} />;
+  if (route.kind !== "planner")
+    return (
+      <InviteSite
+        token={route.kind === "invite" ? route.token : undefined}
+        onPlannerLogin={openPlanner}
+      />
+    );
+  if (page === "Public invite")
+    return <InviteSite onPlannerLogin={() => setPage("Today")} />;
+  if (!signedIn && !authChecked && entryView !== "login")
+    return <div className="planner-loading" aria-busy="true" />;
   if (entryView === "login" || !signedIn)
     return (
       <Login
@@ -221,7 +241,7 @@ export default function App() {
         </nav>
         <div className="side-footer">
           <span>Wedding week</span>
-          <strong>28 Nov — 3 Dec</strong>
+          <strong>{weekRange(events)}</strong>
         </div>
       </aside>
       <main className="workspace">
@@ -238,7 +258,12 @@ export default function App() {
           ))}
         </div>
         {page === "Today" ? (
-          <Dashboard days={days} events={events} setPage={setPage} />
+          <Dashboard
+            days={days}
+            weddingDate={wedding ? fullDate(wedding.date) : "Date to be set"}
+            events={events}
+            setPage={setPage}
+          />
         ) : page === "Tasks" ? (
           <TaskManager
             tasks={tasks}
@@ -270,7 +295,7 @@ function Hero({ setPage }: { setPage: (page: string) => void }) {
           Sumit <em>&amp;</em> Puja
         </h1>
         <p className="hero-sub">
-          Five beautiful days. One shared place to make every detail feel easy.
+          Every celebration, guest and detail — one shared place to keep it all easy.
         </p>
         <div className="hero-actions">
           <button className="ghost-button" onClick={() => setPage("Events")}>
@@ -291,12 +316,22 @@ function Hero({ setPage }: { setPage: (page: string) => void }) {
   );
 }
 
+function weekRange(events: ApiEvent[]) {
+  if (!events.length) return "Dates to follow";
+  const dates = events.map((e) => e.date).sort();
+  const fmt = (d: string) =>
+    new Date(`${d}T00:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+  return dates[0] === dates[dates.length - 1] ? fmt(dates[0]) : `${fmt(dates[0])} — ${fmt(dates[dates.length - 1])}`;
+}
+
 function Dashboard({
   days,
+  weddingDate,
   events,
   setPage,
 }: {
-  days: number;
+  days: number | null;
+  weddingDate: string;
   events: ApiEvent[];
   setPage: (page: string) => void;
 }) {
@@ -312,8 +347,8 @@ function Dashboard({
         </div>
         <div className="countdown">
           <span>Days to the wedding</span>
-          <strong>{days}</strong>
-          <small>1 December 2026</small>
+          <strong>{days ?? "—"}</strong>
+          <small>{weddingDate}</small>
         </div>
       </section>
       <section className="section-head">
@@ -700,10 +735,29 @@ function AttachmentGallery({
   );
 }
 
+function rsvpLabel(g: ApiGuest) {
+  const rows = Object.values(g.rsvps ?? {});
+  if (!rows.length) return "";
+  const yes = rows.filter((r) => r.status === "accepted");
+  const no = rows.filter((r) => r.status === "declined").length;
+  if (!yes.length && !no) return "Awaiting RSVP";
+  const people = Math.max(0, ...yes.map((r) => r.guests_count));
+  return [yes.length ? `Coming to ${yes.length} (${people} ${people === 1 ? "person" : "people"})` : "", no ? `declined ${no}` : ""]
+    .filter(Boolean)
+    .join(", ");
+}
+
+function whatsappHref(g: ApiGuest) {
+  const text = `Namaste ${g.name}! 🙏\nWith the blessings of our families, Sumit & Puja warmly invite you to celebrate their wedding.\n\nOpen your invitation and RSVP here:\n${inviteUrl(g.token ?? "")}`;
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
 function GuestManager() {
   const guestsPerPage = 20;
   const [guests, setGuests] = useState<ApiGuest[]>([]);
   const [summary, setSummary] = useState<GuestSummary | null>(null);
+  const [rsvpRows, setRsvpRows] = useState<RsvpSummaryRow[]>([]);
+  const [copied, setCopied] = useState<number | null>(null);
   const [eventList, setEventList] = useState<ApiEvent[]>([]);
   const [name, setName] = useState("");
   const [side, setSide] = useState<"bride" | "groom">("bride");
@@ -724,6 +778,17 @@ function GuestManager() {
     setGuests(g);
     setSummary(s);
     setEventList(e);
+    api.rsvpSummary().then(setRsvpRows).catch(() => setRsvpRows([]));
+  };
+  const copyLink = async (g: ApiGuest) => {
+    if (!g.token) return;
+    try {
+      await navigator.clipboard.writeText(inviteUrl(g.token));
+    } catch {
+      window.prompt("Copy this invite link", inviteUrl(g.token));
+    }
+    setCopied(g.id);
+    window.setTimeout(() => setCopied((id) => (id === g.id ? null : id)), 2000);
   };
   useEffect(() => {
     load().catch((e) => setError((e as Error).message));
@@ -878,6 +943,22 @@ function GuestManager() {
           {error && <p className="form-error">{error}</p>}
         </form>
         <div className="guest-details">
+          {rsvpRows.length > 0 && (
+            <>
+              <p className="eyebrow ink">RSVPs so far</p>
+              <div className="function-totals rsvp-totals">
+                {rsvpRows.map((row) => (
+                  <article key={row.event_id}>
+                    <span>{row.name}</span>
+                    <strong>{row.headcount}</strong>
+                    <small>
+                      coming · {row.accepted} yes · {row.declined} no · {row.pending} waiting
+                    </small>
+                  </article>
+                ))}
+              </div>
+            </>
+          )}
           <p className="eyebrow ink">Function totals</p>
           <div className="function-totals">
             {summary?.events.map((event) => (
@@ -914,10 +995,33 @@ function GuestManager() {
                   <strong>{g.name}</strong>
                   <small>
                     {g.side === "bride" ? `Bride’s side` : `Groom’s side`}
+                    {rsvpLabel(g) && ` · ${rsvpLabel(g)}`}
                   </small>
                 </span>
                 <span className="guest-row-actions">
                   <b>{g.side === "bride" ? "Bride" : "Groom"}</b>
+                  {g.token && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => copyLink(g)}
+                        aria-label={`Copy invite link for ${g.name}`}
+                        title="Copy invite link"
+                      >
+                        {copied === g.id ? <Check size={13} /> : <Copy size={13} />}
+                      </button>
+                      <a
+                        className="whatsapp-share"
+                        href={whatsappHref(g)}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`Share invite with ${g.name} on WhatsApp`}
+                        title="Share on WhatsApp"
+                      >
+                        <MessageCircle size={13} />
+                      </a>
+                    </>
+                  )}
                   <button
                     type="button"
                     onClick={() => edit(g)}
@@ -1300,90 +1404,4 @@ function GalleryManager({ events }: { events: ApiEvent[] }) {
     </div>
     <div className="planner-albums">{grouped.map(({ event, photos: eventPhotos }) => <article key={event.id}><div><h3>{event.name}</h3><small>{eventPhotos.length} published photo{eventPhotos.length === 1 ? "" : "s"}</small></div>{eventPhotos.length ? <div className="planner-photo-grid">{eventPhotos.map((photo) => <figure key={photo.id}><img src={photo.url} alt={photo.filename} /><button onClick={() => remove(photo)} aria-label={`Remove ${photo.filename}`}><Trash2 size={13} /></button></figure>)}</div> : <p className="empty-state">No photos published yet.</p>}</article>)}</div>
   </section>;
-}
-
-function InvitePage({ onPlannerLogin }: { onPlannerLogin: () => void | Promise<void> }) {
-  const [events, setEvents] = useState<ApiEvent[]>([]);
-  const [photos, setPhotos] = useState<GalleryPhoto[]>([]);
-  const [openPhoto, setOpenPhoto] = useState<GalleryPhoto | null>(null);
-  useEffect(() => {
-    Promise.all([api.publicEvents(), api.publicGallery()])
-      .then(([publicEvents, publicPhotos]) => { setEvents(publicEvents); setPhotos(publicPhotos); })
-      .catch(() => { setEvents([]); setPhotos([]); });
-  }, []);
-  const albums = Array.from(new Set(photos.map((photo) => photo.event_id))).map((eventId) => ({ event: events.find((event) => event.id === eventId), photos: photos.filter((photo) => photo.event_id === eventId) })).filter((album): album is { event: ApiEvent; photos: GalleryPhoto[] } => Boolean(album.event));
-  return (
-    <div className="public-invite">
-      <header>
-        <span>SUMIT &amp; PUJA</span>
-        <button onClick={onPlannerLogin}>Planner login</button>
-      </header>
-      <section className="public-invite-hero">
-        <div className="public-invite-copy">
-          <p className="eyebrow">With the blessings of our families</p>
-          <h1>
-            Sumit <em>&amp;</em> Puja
-          </h1>
-          <p>Invite you to celebrate a new beginning.</p>
-          <span className="venue-status">
-            <MapPin size={17} /> Venue details to follow
-          </span>
-        </div>
-        <img src={couplePhoto} alt="Sumit and Puja in their wedding outfits" />
-      </section>
-      <section className="invite-events">
-        <p className="eyebrow ink">The celebrations</p>
-        <h2>Come celebrate with us</h2>
-        <div>
-          {events.length ? (
-            events.map((event) => (
-              <article key={event.id}>
-                <span className="event-icon">
-                  <EventIcon kind={eventKind(event)} label={event.name} />
-                </span>
-                <span>
-                  <strong>{event.name}</strong>
-                  <small>
-                    {eventDate(event.date)}
-                    {event.time_note ? ` · ${event.time_note}` : ""}
-                    {event.venue ? ` · ${event.venue}` : ""}
-                  </small>
-                </span>
-              </article>
-            ))
-          ) : (
-            <p className="empty-state">
-              Celebration details will be shared soon.
-            </p>
-          )}
-        </div>
-        <p className="invite-note">
-          Questions? Please message the family directly.
-        </p>
-      </section>
-      {albums.length > 0 && <section className="public-gallery">
-        <p className="eyebrow ink">Wedding memories</p>
-        <h2>Photo gallery</h2>
-        <p>Moments from each celebration, ready to view and download.</p>
-        <div className="public-albums">
-          {albums.map(({ event, photos: albumPhotos }) => <article key={event.id}>
-            <button onClick={() => setOpenPhoto(albumPhotos[0])} aria-label={`View ${event.name} photos`}>
-              <img src={albumPhotos[0].url} alt="" />
-              <span><strong>{event.name}</strong><small>{albumPhotos.length} photo{albumPhotos.length === 1 ? "" : "s"}</small></span>
-            </button>
-            <div className="public-photo-grid">
-              {albumPhotos.slice(1).map((photo) => <button key={photo.id} onClick={() => setOpenPhoto(photo)} aria-label={`View ${photo.filename}`}><img src={photo.url} alt="" /></button>)}
-            </div>
-          </article>)}
-        </div>
-      </section>}
-      {openPhoto && <div className="photo-lightbox" role="dialog" aria-modal="true" aria-label="Photo viewer" onClick={() => setOpenPhoto(null)}>
-        <div onClick={(event) => event.stopPropagation()}>
-          <button className="lightbox-close" onClick={() => setOpenPhoto(null)} aria-label="Close photo">×</button>
-          <img src={openPhoto.url} alt={openPhoto.filename} />
-          <a href={openPhoto.url} download={openPhoto.filename}>Download original</a>
-        </div>
-      </div>}
-    </div>
-  );
 }
