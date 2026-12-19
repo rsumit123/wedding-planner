@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, Share2, Trash2, X } from "lucide-react";
+import { useBackToClose } from "./useBackToClose";
 
 /** `src` is what the viewer shows (a phone-sized preview), `original` the full file, `placeholder` a small thumb shown while loading. */
 export type ViewerPhoto = { id: number; src: string; filename: string; original?: string; placeholder?: string };
@@ -30,22 +31,9 @@ export function PhotoViewer({ photos, startIndex, title, caption, onClose, onDel
   const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
   const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
   const lastToggle = useRef(0);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
   const photo = photos[index];
 
-  // The phone's Back button closes the viewer: hold one history entry while open.
-  // Only a deliberate close pops it (StrictMode remounts must not touch history).
-  useEffect(() => {
-    if (!window.history.state?.photoViewer) window.history.pushState({ photoViewer: true }, "");
-    const onPop = () => { if (!window.history.state?.photoViewer) onCloseRef.current(); };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-  const close = useCallback(() => {
-    if (window.history.state?.photoViewer) window.history.back(); // popstate -> onClose
-    else onCloseRef.current();
-  }, []);
+  const close = useBackToClose(onClose);
 
   const go = useCallback((delta: number) => {
     if (photos.length < 2) return;

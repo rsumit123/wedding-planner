@@ -66,7 +66,7 @@ class GalleryPhotoIn(GalleryFileIn): key: str = Field(min_length=1, max_length=6
 class GalleryConfirmIn(BaseModel): event_id: int; photos: list[GalleryPhotoIn] = Field(min_length=1, max_length=30)
 
 app = FastAPI(title='Sumit & Puja Wedding API')
-app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=['GET','POST','PATCH','DELETE','OPTIONS'], allow_headers=['Content-Type'])
+app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=['GET','POST','PUT','PATCH','DELETE','OPTIONS'], allow_headers=['Content-Type'])
 EVENTS = [('tilak','Lagan & Tilak','2026-11-28',''),('haldi','Haldi & Matkor','2026-11-30',''),('wedding','Wedding ceremony','2026-12-01','After 1:06 PM'),('reception','Reception party','2026-12-03','')]
 
 @app.on_event('startup')
@@ -96,7 +96,7 @@ def startup():
         # Payment history: a vendor's earlier "paid so far" becomes one undated opening payment.
         for vendor in s.scalars(select(Vendor)):
             if vendor.paid_amount > 0 and not s.scalar(select(Payment.id).where(Payment.vendor_id == vendor.id).limit(1)):
-                s.add(Payment(vendor_id=vendor.id, amount=vendor.paid_amount, paid_on=None, note='Paid before payment history'))
+                s.add(Payment(vendor_id=vendor.id, amount=vendor.paid_amount, paid_on=None, note='Paid earlier'))
         s.commit()
         if not s.scalar(select(Event.id).limit(1)):
             s.add_all([Event(slug=a,name=b,event_date=date.fromisoformat(c),time_note=d) for a,b,c,d in EVENTS]); s.commit()

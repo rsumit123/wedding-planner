@@ -6,7 +6,10 @@ export type RsvpStatus = 'pending' | 'accepted' | 'declined';
 export type ApiGuest = { id: number; name: string; side: 'bride' | 'groom'; phone: string | null; note: string; all_events: boolean; event_ids: number[]; token?: string | null; rsvps?: Record<string, { status: RsvpStatus; guests_count: number }> };
 export type ApiEvent = { id: number; slug: string; name: string; date: string; time_note: string; venue: string; side: 'bride' | 'groom' | 'both'; attachments: Attachment[] };
 export type GuestSummary = { total: number; bride_total: number; groom_total: number; events: Array<ApiEvent & { guest_count: number }> };
-export type ApiVendor = { id: number; name: string; category: string; phone: string; side: 'bride' | 'groom' | 'both'; amount: number; paid_amount: number; attachments: Attachment[] };
+export type Payment = { id: number; vendor_id: number; amount: number; paid_on: string | null; note: string };
+export type ApiVendor = { id: number; name: string; category: string; phone: string; side: 'bride' | 'groom' | 'both'; amount: number; paid_amount: number; payments?: Payment[]; attachments: Attachment[] };
+export type Activity = { actor: string; action: string; created_at: string };
+export type TaskFields = { title?: string; assignee_name?: string | null; due_date?: string | null; event_id?: number | null; status?: 'open' | 'done' };
 export type RsvpEvent = ApiEvent & { status: RsvpStatus; guests_count: number };
 export type RsvpInvite = { guest_name: string; note: string; events: RsvpEvent[] };
 export type RsvpSummaryRow = { event_id: number; name: string; date: string; accepted: number; declined: number; pending: number; headcount: number };
@@ -35,6 +38,25 @@ async function upload<T>(path: string, file: File): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+/** Multipart upload with progress (XHR, so phones can show a progress ring). */
+function uploadWithProgress<T>(path: string, file: File, onProgress?: (percent: number) => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', `${API}${path}`);
+    request.withCredentials = true;
+    request.timeout = 180000;
+    request.upload.onprogress = (event) => { if (event.lengthComputable && onProgress) onProgress(Math.round((event.loaded / event.total) * 100)); };
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300) { try { resolve(JSON.parse(request.responseText) as T); } catch { reject(new Error('Unexpected reply from the server.')); } }
+      else reject(new Error(request.status === 413 ? 'Image is too large. Please choose a file under 8 MB.' : request.status === 401 ? 'Please sign in again.' : 'Could not upload this image.'));
+    };
+    request.onerror = () => reject(new Error('Could not reach the wedding API. Check your connection and try again.'));
+    request.ontimeout = () => reject(new Error('Upload took too long. Please try again.'));
+    const form = new FormData(); form.append('file', file);
+    request.send(form);
+  });
+}
+
 function putToStorage(uploadUrl: string, file: File, onProgress: (percent: number) => void): Promise<void> {
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
@@ -55,6 +77,9 @@ export const api = {
   logout: () => request<{ ok: boolean }>('/auth/logout', { method: 'POST' }),
   tasks: () => request<ApiTask[]>('/tasks'),
   addTask: (title: string) => request<ApiTask>('/tasks', { method: 'POST', body: JSON.stringify({ title }) }),
+  editTask: (id: number, fields: TaskFields) => request<{ id: number }>(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
+  deleteTask: (id: number) => request<{ ok: boolean }>(`/tasks/${id}`, { method: 'DELETE' }),
+  activity: () => request<Activity[]>('/activity'),
   updateTask: (id: number, status: 'open' | 'done') => request<ApiTask>(`/tasks/${id}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
   guests: () => request<ApiGuest[]>('/guests'),
   events: () => request<ApiEvent[]>('/events'),
@@ -63,11 +88,19 @@ export const api = {
   updateEvent: (id: number, name: string, date: string, timeNote: string, venue: string, side: 'bride' | 'groom' | 'both') => request<ApiEvent>(`/events/${id}`, { method: 'PATCH', body: JSON.stringify({ name, date, time_note: timeNote, venue, side }) }),
   deleteEvent: (id: number) => request<{ ok: boolean }>(`/events/${id}`, { method: 'DELETE' }),
   summary: () => request<GuestSummary>('/guest-summary'),
-  addGuest: (name: string, side: 'bride' | 'groom') => request<ApiGuest>('/guests', { method: 'POST', body: JSON.stringify({ name, side }) }),
+  addGuest: (name: string, side: 'bride' | 'groom', phone?: string | null, note?: string) => request<ApiGuest>('/guests', { method: 'POST', body: JSON.stringify({ name, side, ...(phone ? { phone } : {}), ...(note ? { note } : {}) }) }),
+  editGuest: (id: number, fields: { name: string; side: 'bride' | 'groom'; all_events: boolean; event_ids: number[]; phone?: string; note?: string }) => request<ApiGuest>(`/guests/${id}`, { method: 'PATCH', body: JSON.stringify(fields) }),
+  deleteGuest: (id: number) => request<{ ok: boolean }>(`/guests/${id}`, { method: 'DELETE' }),
+  setGuestRsvp: (id: number, statuses: Record<number, RsvpStatus>, counts: Record<number, number>) => request<{ ok: boolean }>(`/guests/${id}/rsvp`, { method: 'PUT', body: JSON.stringify({ statuses, counts }) }),
   inviteGuest: (guestId: number, allEvents: boolean, eventIds: number[]) => request<{ id: number; token: string }>('/invitations', { method: 'POST', body: JSON.stringify({ guest_id: guestId, all_events: allEvents, event_ids: eventIds }) }),
   updateGuest: (id: number, name: string, side: 'bride' | 'groom', allEvents: boolean, eventIds: number[]) => request<ApiGuest>(`/guests/${id}`, { method: 'PATCH', body: JSON.stringify({ name, side, all_events: allEvents, event_ids: eventIds }) }),
   vendors: () => request<ApiVendor[]>('/vendors'),
   budgetSummary: () => request<BudgetSummary>('/budget-summary'),
+  saveVendor: (id: number | null, fields: { name: string; category: string; phone: string; side: 'bride' | 'groom' | 'both'; amount: number; paid_amount?: number }) => request<ApiVendor>(id ? `/vendors/${id}` : '/vendors', { method: id ? 'PATCH' : 'POST', body: JSON.stringify(fields) }),
+  addPayment: (vendorId: number, amount: number, paidOn: string | null, note: string) => request<ApiVendor>(`/vendors/${vendorId}/payments`, { method: 'POST', body: JSON.stringify({ amount, paid_on: paidOn, note }) }),
+  updatePayment: (id: number, amount: number, paidOn: string | null, note: string) => request<ApiVendor>(`/payments/${id}`, { method: 'PATCH', body: JSON.stringify({ amount, paid_on: paidOn, note }) }),
+  deletePayment: (id: number) => request<ApiVendor>(`/payments/${id}`, { method: 'DELETE' }),
+  uploadAttachmentWithProgress: (owner: 'vendors' | 'events', id: number, file: File, onProgress?: (percent: number) => void) => uploadWithProgress<Attachment>(`/${owner}/${id}/attachments`, file, onProgress),
   addVendor: (name: string, category: string, phone: string, side: 'bride' | 'groom' | 'both', amount: number, paidAmount: number) => request<ApiVendor>('/vendors', { method: 'POST', body: JSON.stringify({ name, category, phone, side, amount, paid_amount: paidAmount }) }),
   updateVendor: (id: number, name: string, category: string, phone: string, side: 'bride' | 'groom' | 'both', amount: number, paidAmount: number) => request<ApiVendor>(`/vendors/${id}`, { method: 'PATCH', body: JSON.stringify({ name, category, phone, side, amount, paid_amount: paidAmount }) }),
   deleteVendor: (id: number) => request<{ ok: boolean }>(`/vendors/${id}`, { method: 'DELETE' }),

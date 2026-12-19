@@ -101,3 +101,11 @@ def test_guest_phone_note_and_organiser_recorded_rsvp():
         lonely = client.post('/guests', json={'name': 'No invite'}).json()
         assert client.put(f'/guests/{lonely["id"]}/rsvp', json={'statuses': {}}).status_code == 422
         assert any(a['action'] == 'Recorded RSVP for Phone family' for a in client.get('/activity').json())
+
+
+def test_browser_preflight_allows_every_method_the_planner_uses():
+    with TestClient(app) as client:
+        for method in ('GET', 'POST', 'PUT', 'PATCH', 'DELETE'):
+            res = client.options('/guests/1/rsvp', headers={'Origin': 'https://wedding.skdev.one', 'Access-Control-Request-Method': method, 'Access-Control-Request-Headers': 'content-type'})
+            assert res.status_code == 200, method
+            assert method in res.headers['access-control-allow-methods']

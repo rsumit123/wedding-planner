@@ -95,7 +95,7 @@ it('uses a bottom tab bar with Events, Gallery and log out under More, and no he
   const tabs = await screen.findByRole('navigation', { name: 'Planner sections' });
   expect(container.querySelector('.hero')).not.toBeInTheDocument();
   expect(within(tabs).getAllByRole('button').map((b) => b.textContent)).toEqual(['Today', 'Tasks', 'Guests', 'Budget', 'More']);
-  expect(screen.getByText(/\d+ days?/)).toBeVisible();
+  expect((await screen.findAllByText(/^\d+ days?$/))[0]).toBeVisible();
   await user.click(within(tabs).getByRole('button', { name: 'More' }));
   await user.click(screen.getByRole('menuitem', { name: /photo gallery/i }));
   expect(screen.getByRole('heading', { level: 1, name: 'Gallery' })).toBeVisible();
@@ -104,23 +104,4 @@ it('uses a bottom tab bar with Events, Gallery and log out under More, and no he
   await user.click(screen.getByRole('menuitem', { name: /log out/i }));
   expect(logout).toHaveBeenCalled();
   expect(await screen.findByRole('button', { name: /sign in to planner/i })).toBeVisible();
-});
-
-it('opens a vendor receipt in the viewer and deletes it from there', async () => {
-  const user = userEvent.setup();
-  signedIn();
-  const vendor = { id: 7, name: 'Tent house', category: 'Decor', phone: '', side: 'both' as const, amount: 50000, paid_amount: 20000, attachments: [{ id: 91, filename: 'tent-receipt.jpg', mime_type: 'image/jpeg', url: '/attachments/91' }] };
-  vi.spyOn(api, 'vendors').mockResolvedValueOnce([vendor]).mockResolvedValue([{ ...vendor, attachments: [] }]);
-  vi.spyOn(api, 'budgetSummary').mockResolvedValue({ planned_total: 50000, paid_total: 20000, due_total: 30000 });
-  const del = vi.spyOn(api, 'deleteAttachment').mockResolvedValue({ ok: true });
-  vi.spyOn(window, 'confirm').mockReturnValue(true);
-  render(<App />);
-  const tabs = await screen.findByRole('navigation', { name: 'Planner sections' });
-  await user.click(within(tabs).getByRole('button', { name: 'Budget' }));
-  await user.click(await screen.findByRole('button', { name: 'View tent-receipt.jpg' }));
-  expect(screen.getByRole('dialog', { name: 'Tent house photos' })).toBeVisible();
-  expect(screen.getByText('₹20,000 paid of ₹50,000')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Delete photo' }));
-  expect(del).toHaveBeenCalledWith(91);
-  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });

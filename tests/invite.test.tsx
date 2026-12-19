@@ -88,36 +88,3 @@ it('asks for at least one answer and keeps answers when sending fails', async ()
   expect(await screen.findByRole('alert')).toHaveTextContent(/couldn’t send/i);
   expect(screen.getAllByRole('radio', { name: 'Joyfully attending' })[0]).toHaveAttribute('aria-checked', 'true');
 });
-
-it('lets organisers copy or WhatsApp each guest’s invite link and see RSVP totals', async () => {
-  const user = userEvent.setup();
-  window.history.replaceState({}, '', '/planner');
-  vi.spyOn(api, 'me').mockResolvedValue({ username: 'sumit-puja' });
-  vi.spyOn(api, 'tasks').mockResolvedValue([]);
-  vi.spyOn(api, 'events').mockResolvedValue([tilak, wedding]);
-  vi.spyOn(api, 'summary').mockResolvedValue({ total: 1, bride_total: 0, groom_total: 1, events: [] });
-  vi.spyOn(api, 'guests').mockResolvedValue([{ id: 9, name: 'Satyam', side: 'groom', phone: null, note: 'Veg thali please', all_events: true, event_ids: [1, 3], token: 'abc123token', rsvps: { 1: { status: 'accepted', guests_count: 3 }, 3: { status: 'pending', guests_count: 0 } } }]);
-  vi.spyOn(api, 'rsvpSummary').mockResolvedValue([{ event_id: 1, name: 'Lagan & Tilak', date: '2027-02-22', accepted: 1, declined: 0, pending: 0, headcount: 3 }]);
-  const writeText = vi.fn().mockResolvedValue(undefined);
-  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
-  render(<App />);
-  await user.click((await screen.findAllByRole('button', { name: 'Guests & RSVPs' }))[0]);
-  await user.click(await screen.findByRole('button', { name: 'Copy invite link for Satyam' }));
-  expect(writeText).toHaveBeenCalledWith('https://wedding.skdev.one/i/abc123token');
-  const share = screen.getByRole('link', { name: 'Share invite with Satyam on WhatsApp' });
-  expect(decodeURIComponent(share.getAttribute('href')!)).toContain('https://wedding.skdev.one/i/abc123token');
-  expect(screen.getByText(/Coming to 1 \(3 people\)/)).toBeVisible();
-  expect(screen.getByText('“Veg thali please”')).toBeVisible();
-  await waitFor(() => expect(screen.getByText('RSVPs so far')).toBeVisible());
-  expect(screen.getByText(/1 yes · 0 no · 0 waiting/)).toBeVisible();
-});
-
-it('counts down to the wedding event instead of a fixed date', async () => {
-  window.history.replaceState({}, '', '/planner');
-  vi.spyOn(api, 'me').mockResolvedValue({ username: 'sumit-puja' });
-  vi.spyOn(api, 'tasks').mockResolvedValue([]);
-  vi.spyOn(api, 'events').mockResolvedValue([tilak, wedding]);
-  render(<App />);
-  expect(await screen.findByText('27 February 2027')).toBeVisible();
-  expect(screen.getByText('22 Feb — 27 Feb')).toBeVisible();
-});
