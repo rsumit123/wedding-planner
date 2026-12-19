@@ -1,6 +1,10 @@
+import hashlib
+import logging
 import os
 import re
-from datetime import date, datetime
+import secrets
+from contextlib import asynccontextmanager
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
@@ -9,7 +13,7 @@ from uuid import uuid4
 import boto3
 from fastapi import Cookie, Depends, FastAPI, File, HTTPException, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from passlib.context import CryptContext
 from pydantic import BaseModel, Field
@@ -46,6 +50,10 @@ class Attachment(Base):
     __tablename__ = 'attachments'; id: Mapped[int] = mapped_column(primary_key=True); owner_type: Mapped[str] = mapped_column(String); owner_id: Mapped[int] = mapped_column(Integer); filename: Mapped[str] = mapped_column(String); mime_type: Mapped[str] = mapped_column(String); storage_path: Mapped[str] = mapped_column(String, unique=True); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 class Payment(Base):
     __tablename__ = 'payments'; id: Mapped[int] = mapped_column(primary_key=True); vendor_id: Mapped[int] = mapped_column(ForeignKey('vendors.id')); amount: Mapped[int] = mapped_column(Integer); paid_on: Mapped[date|None] = mapped_column(Date, nullable=True); note: Mapped[str] = mapped_column(String, default=''); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+class ConnectorToken(Base):
+    __tablename__ = 'connector_tokens'; id: Mapped[int] = mapped_column(primary_key=True); name: Mapped[str] = mapped_column(String); token_hash: Mapped[str] = mapped_column(String, unique=True); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+class UploadToken(Base):
+    __tablename__ = 'upload_tokens'; id: Mapped[int] = mapped_column(primary_key=True); token_hash: Mapped[str] = mapped_column(String, unique=True); owner_type: Mapped[str] = mapped_column(String); owner_id: Mapped[int] = mapped_column(Integer); created_by: Mapped[str] = mapped_column(String); expires_at: Mapped[datetime] = mapped_column(DateTime); uploads: Mapped[int] = mapped_column(Integer, default=0)
 class GalleryPhoto(Base):
     __tablename__ = 'gallery_photos'; id: Mapped[int] = mapped_column(primary_key=True); event_id: Mapped[int] = mapped_column(ForeignKey('events.id')); filename: Mapped[str] = mapped_column(String); mime_type: Mapped[str] = mapped_column(String); size_bytes: Mapped[int] = mapped_column(Integer); storage_key: Mapped[str] = mapped_column(String, unique=True); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -65,11 +73,25 @@ class GalleryUploadIn(BaseModel): event_id: int; files: list[GalleryFileIn] = Fi
 class GalleryPhotoIn(GalleryFileIn): key: str = Field(min_length=1, max_length=600)
 class GalleryConfirmIn(BaseModel): event_id: int; photos: list[GalleryPhotoIn] = Field(min_length=1, max_length=30)
 
-app = FastAPI(title='Sumit & Puja Wedding API')
+class _RedactSecrets(logging.Filter):
+    """Access logs would record /mcp/<secret>/mcp and /upload/<token>; both are credentials."""
+    _pat = re.compile(r'/(mcp|upload)/[^/\s"?]+')
+    def filter(self, record):
+        if isinstance(record.args, tuple): record.args = tuple(self._pat.sub(r'/\1/<redacted>', a) if isinstance(a, str) else a for a in record.args)
+        return True
+logging.getLogger('uvicorn.access').addFilter(_RedactSecrets())
+
+@asynccontextmanager
+async def lifespan(_app):
+    # A lifespan replaces on_event('startup'); the mounted MCP app's own lifespan never runs, so enter its session manager here.
+    startup()
+    async with CONNECTOR.fresh().run():
+        yield
+
+app = FastAPI(title='Sumit & Puja Wedding API', lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=CORS_ORIGINS, allow_credentials=True, allow_methods=['GET','POST','PUT','PATCH','DELETE','OPTIONS'], allow_headers=['Content-Type'])
 EVENTS = [('tilak','Lagan & Tilak','2026-11-28',''),('haldi','Haldi & Matkor','2026-11-30',''),('wedding','Wedding ceremony','2026-12-01','After 1:06 PM'),('reception','Reception party','2026-12-03','')]
 
-@app.on_event('startup')
 def startup():
     Path('data/uploads').mkdir(parents=True,exist_ok=True); Base.metadata.create_all(engine)
     with engine.begin() as connection:
@@ -380,17 +402,26 @@ def attachment_preview(path: Path, attachment_id: int, size: str) -> Path | None
         return target
     except Exception:
         return None
-async def save_attachment(owner_type, owner_id, file, actor, s):
+IMAGE_TYPES = {'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'}
+def sniff_image_type(content: bytes) -> str | None:
+    if content[:3] == b'\xff\xd8\xff': return 'image/jpeg'
+    if content[:8] == b'\x89PNG\r\n\x1a\n': return 'image/png'
+    if content[:4] == b'RIFF' and content[8:12] == b'WEBP': return 'image/webp'
+    return None
+def store_attachment(owner_type, owner_id, content: bytes, mime: str | None, filename: str, actor, s):
+    """Shared by the planner, the upload link and the chat connector."""
     owner = s.get(Vendor if owner_type == 'vendor' else Event, owner_id)
     if not owner: raise HTTPException(404,'Owner not found')
-    allowed = {'image/jpeg':'.jpg','image/png':'.png','image/webp':'.webp'}
-    if file.content_type not in allowed: raise HTTPException(422,'Use a JPG, PNG, or WebP image')
-    content = await file.read()
+    if mime not in IMAGE_TYPES: mime = sniff_image_type(content) if mime in (None, '', 'application/octet-stream') else mime
+    if mime not in IMAGE_TYPES: raise HTTPException(422,'Use a JPG, PNG, or WebP image')
     if not content or len(content) > 8 * 1024 * 1024: raise HTTPException(422,'Image must be between 1 byte and 8 MB')
-    relative_path = f'uploads/{uuid4().hex}{allowed[file.content_type]}'
+    relative_path = f'uploads/{uuid4().hex}{IMAGE_TYPES[mime]}'
     Path('data',relative_path).write_bytes(content)
-    attachment=Attachment(owner_type=owner_type,owner_id=owner_id,filename=file.filename or 'image',mime_type=file.content_type,storage_path=relative_path); s.add(attachment); s.commit(); s.refresh(attachment); audit(s,actor,f'Added {owner_type} image')
+    attachment=Attachment(owner_type=owner_type,owner_id=owner_id,filename=filename or 'image',mime_type=mime,storage_path=relative_path); s.add(attachment); s.commit(); s.refresh(attachment)
+    audit(s,actor,f'Added {owner_type} photo for {owner.name}')
     return attachment_json(attachment)
+async def save_attachment(owner_type, owner_id, file, actor, s):
+    return store_attachment(owner_type, owner_id, await file.read(), file.content_type, file.filename or 'image', actor, s)
 @app.post('/vendors/{vendor_id}/attachments')
 async def add_vendor_attachment(vendor_id:int,file:UploadFile=File(...),name:str=Depends(user),s:Session=Depends(db)): return await save_attachment('vendor',vendor_id,file,name,s)
 @app.post('/events/{event_id}/attachments')
@@ -452,3 +483,59 @@ def rsvp_summary(_:str=Depends(user),s:Session=Depends(db)):
     return result
 @app.get('/activity')
 def activity(_:str=Depends(user),s:Session=Depends(db)): return [{'actor':a.actor,'action':a.action,'created_at':a.created_at.isoformat()} for a in s.scalars(select(Activity).order_by(Activity.created_at.desc()))]
+
+# ---------------- Chat connector links (one per person) ----------------
+CONNECTOR_BASE = os.getenv('PUBLIC_API_URL', 'https://wedding-api.skdev.one')
+def token_hash(raw: str) -> str: return hashlib.sha256(raw.encode()).hexdigest()
+class ConnectorIn(BaseModel): name: str = Field(min_length=1, max_length=60)
+@app.get('/connectors')
+def list_connectors(_:str=Depends(user),s:Session=Depends(db)):
+    return [{'id':c.id,'name':c.name,'created_at':c.created_at.isoformat()} for c in s.scalars(select(ConnectorToken).order_by(ConnectorToken.id))]
+@app.post('/connectors')
+def create_connector(data:ConnectorIn,name:str=Depends(user),s:Session=Depends(db)):
+    raw=secrets.token_urlsafe(24); c=ConnectorToken(name=data.name.strip(),token_hash=token_hash(raw)); s.add(c); s.commit(); s.refresh(c)
+    audit(s,name,f'Created chat connector for {c.name}')
+    return {'id':c.id,'name':c.name,'url':f'{CONNECTOR_BASE}/mcp/{raw}/mcp'}
+@app.delete('/connectors/{connector_id}')
+def revoke_connector(connector_id:int,name:str=Depends(user),s:Session=Depends(db)):
+    c=s.get(ConnectorToken,connector_id)
+    if not c: raise HTTPException(404,'Connector not found')
+    who=c.name; s.delete(c); s.commit(); audit(s,name,f'Revoked chat connector for {who}'); return {'ok':True}
+def connector_person(raw: str | None) -> str | None:
+    if not raw: return None
+    with SessionLocal() as s: return s.scalar(select(ConnectorToken.name).where(ConnectorToken.token_hash == token_hash(raw)))
+
+# ---------------- One-tap upload links (for photos from chat) ----------------
+UPLOAD_TTL = timedelta(minutes=30)
+MAX_UPLOADS_PER_LINK = 25
+def create_upload_link(s, owner_type: str, owner_id: int, created_by: str) -> dict:
+    owner = s.get(Vendor if owner_type == 'vendor' else Event, owner_id)
+    if not owner: raise HTTPException(404, f'{owner_type.title()} not found')
+    raw = secrets.token_urlsafe(18)
+    s.add(UploadToken(token_hash=token_hash(raw), owner_type=owner_type, owner_id=owner_id, created_by=created_by, expires_at=datetime.utcnow() + UPLOAD_TTL)); s.commit()
+    url = f'{CONNECTOR_BASE}/upload/{raw}'
+    return {'url': url, 'owner': owner.name, 'expires_in_minutes': int(UPLOAD_TTL.total_seconds() // 60), 'curl': f'curl -F file=@receipt.jpg {url}'}
+def upload_target(s, raw: str):
+    t = s.scalar(select(UploadToken).where(UploadToken.token_hash == token_hash(raw)))
+    if not t or t.expires_at < datetime.utcnow(): return None, None
+    owner = s.get(Vendor if t.owner_type == 'vendor' else Event, t.owner_id)
+    return (t, owner) if owner else (None, None)
+@app.get('/upload/{raw}', response_class=HTMLResponse)
+def upload_page(raw:str,s:Session=Depends(db)):
+    from app.upload_page import render_upload_page
+    t, owner = upload_target(s, raw)
+    if not t: return HTMLResponse(render_upload_page(None, None), status_code=404)
+    return HTMLResponse(render_upload_page(owner.name, 'receipt' if t.owner_type == 'vendor' else 'photo'))
+@app.post('/upload/{raw}')
+async def upload_via_link(raw:str,file:UploadFile=File(...),s:Session=Depends(db)):
+    t, owner = upload_target(s, raw)
+    if not t: raise HTTPException(404,'This upload link has expired. Ask Claude for a new one.')
+    if t.uploads >= MAX_UPLOADS_PER_LINK: raise HTTPException(429,'This link has been used for many photos already. Ask Claude for a new one.')
+    result = store_attachment(t.owner_type, t.owner_id, await file.read(), file.content_type, file.filename or 'photo', f'{t.created_by} (upload link)', s)
+    t.uploads += 1; s.commit()
+    return {**result, 'owner': owner.name}
+
+# ---------------- MCP connector mount (must come last) ----------------
+from app.mcp_server import MCP, ConnectorApp  # noqa: E402
+CONNECTOR = ConnectorApp(MCP)
+app.mount('/mcp/{token}', CONNECTOR)
