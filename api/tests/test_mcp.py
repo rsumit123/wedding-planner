@@ -20,8 +20,9 @@ HDRS = {'accept': 'application/json, text/event-stream', 'content-type': 'applic
 def env():
     with TestClient(app) as c:
         c.post('/auth/login', json={'username': 'sumit-puja', 'password': 'test-password'})
-        url = c.post('/connectors', json={'name': 'Sumit'}).json()['url']
-        yield c, url.split('/mcp/')[1].split('/')[0]
+        made = c.post('/connectors', json={'name': 'Sumit'}).json()
+        c.connector_id = made['id']
+        yield c, made['url'].split('/mcp/')[1].split('/')[0]
 
 
 def rpc(c, token, method, params=None):
@@ -50,8 +51,8 @@ def test_secret_links_per_person_404_405_and_revoke(env):
     assert {'overview', 'list_vendors', 'get_vendor', 'record_payment', 'view_receipt', 'upload_photo', 'attach_photo_from_url', 'add_guest',
             'set_rsvp', 'add_task', 'update_task', 'add_function', 'update_function', 'recent_activity', 'delete_vendor'} <= names
     listed = c.get('/connectors').json()
-    mine = next(x for x in listed if x['name'] == 'Sumit')
-    assert 'url' not in mine  # the secret is shown only once
+    mine = next(x for x in listed if x['id'] == c.connector_id)
+    assert mine['name'] == 'Sumit' and 'url' not in mine  # the secret is shown only once
     c.delete(f'/connectors/{mine["id"]}')
     assert c.post(f'/mcp/{token}/mcp', headers=HDRS, json={}).status_code == 404
 
