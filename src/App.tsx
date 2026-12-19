@@ -765,7 +765,9 @@ function AttachmentGallery({
   if (!attachments.length) return null;
   const photos: ViewerPhoto[] = attachments.map((a) => ({
     id: a.id,
-    src: api.attachmentUrl(a.url),
+    src: api.attachmentUrl(`${a.url}?size=view`),
+    original: api.attachmentUrl(a.url),
+    placeholder: api.attachmentUrl(`${a.url}?size=thumb`),
     filename: a.filename,
   }));
   return (
@@ -779,7 +781,7 @@ function AttachmentGallery({
             onClick={() => setOpen(index)}
             aria-label={`View ${photo.filename}`}
           >
-            <img src={photo.src} alt={photo.filename} loading="lazy" />
+            <img src={photo.placeholder} alt={photo.filename} loading="lazy" />
           </button>
         ))}
       </div>

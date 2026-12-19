@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, ExternalLink, Share2, Trash2, X } from "lucide-react";
 
-export type ViewerPhoto = { id: number; src: string; filename: string };
+/** `src` is what the viewer shows (a phone-sized preview), `original` the full file, `placeholder` a small thumb shown while loading. */
+export type ViewerPhoto = { id: number; src: string; filename: string; original?: string; placeholder?: string };
 
 type Props = {
   photos: ViewerPhoto[];
@@ -24,6 +25,7 @@ export function PhotoViewer({ photos, startIndex, title, caption, onClose, onDel
   const [index, setIndex] = useState(() => Math.min(Math.max(0, startIndex), Math.max(0, photos.length - 1)));
   const [zoomed, setZoomed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState<Record<number, boolean>>({});
   const stage = useRef<HTMLDivElement>(null);
   const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
   const swipe = useRef<{ x: number; y: number; id: number } | null>(null);
@@ -104,7 +106,7 @@ export function PhotoViewer({ photos, startIndex, title, caption, onClose, onDel
   const share = async () => {
     if (!photo) return;
     try {
-      const blob = await fetch(photo.src, { credentials: "include" }).then((r) => { if (!r.ok) throw new Error(); return r.blob(); });
+      const blob = await fetch(photo.original ?? photo.src, { credentials: "include" }).then((r) => { if (!r.ok) throw new Error(); return r.blob(); });
       const file = new File([blob], photo.filename, { type: blob.type || "image/jpeg" });
       const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
       if (nav.share && nav.canShare?.({ files: [file] })) { await nav.share({ files: [file], title: title ?? photo.filename }); return; }
@@ -113,7 +115,7 @@ export function PhotoViewer({ photos, startIndex, title, caption, onClose, onDel
       document.body.appendChild(a); a.click(); a.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
     } catch (err) {
-      if ((err as DOMException)?.name !== "AbortError") window.open(photo.src, "_blank", "noopener");
+      if ((err as DOMException)?.name !== "AbortError") window.open(photo.original ?? photo.src, "_blank", "noopener");
     }
   };
 
@@ -134,7 +136,7 @@ export function PhotoViewer({ photos, startIndex, title, caption, onClose, onDel
           <small>{[caption, photos.length > 1 ? `${index + 1} / ${photos.length}` : ""].filter(Boolean).join(" · ")}</small>
         </div>
         <button type="button" className="pv-icon" onClick={share} aria-label="Share or download photo"><Share2 size={20} /></button>
-        <a className="pv-icon" href={photo.src} target="_blank" rel="noreferrer" aria-label="Open original photo"><ExternalLink size={20} /></a>
+        <a className="pv-icon" href={photo.original ?? photo.src} target="_blank" rel="noreferrer" aria-label="Open original photo"><ExternalLink size={20} /></a>
         {onDelete && (
           <button type="button" className="pv-icon pv-danger" onClick={remove} disabled={busy} aria-label="Delete photo"><Trash2 size={20} /></button>
         )}
@@ -147,7 +149,18 @@ export function PhotoViewer({ photos, startIndex, title, caption, onClose, onDel
         onPointerCancel={() => { swipe.current = null; }}
         onDoubleClick={(e) => toggleZoom(e.clientX, e.clientY)}
       >
-        <img key={photo.id} src={photo.src} alt={photo.filename} draggable={false} style={zoomed ? { width: `${ZOOM * 100}%` } : undefined} />
+        {!loaded[photo.id] && photo.placeholder && <img className="pv-placeholder" src={photo.placeholder} alt="" aria-hidden="true" />}
+        {!loaded[photo.id] && <span className="pv-loading" role="status">Loading…</span>}
+        <img
+          key={photo.id}
+          src={photo.src}
+          alt={photo.filename}
+          draggable={false}
+          className={loaded[photo.id] ? undefined : "pv-pending"}
+          onLoad={() => setLoaded((l) => ({ ...l, [photo.id]: true }))}
+          onError={() => setLoaded((l) => ({ ...l, [photo.id]: true }))}
+          style={zoomed ? { width: `${ZOOM * 100}%` } : undefined}
+        />
       </div>
       <footer className="pv-foot">
         {photos.length > 1 ? (

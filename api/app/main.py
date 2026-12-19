@@ -297,6 +297,25 @@ def delete_gallery_photo(photo_id:int, name:str=Depends(user), s:Session=Depends
     if not photo: raise HTTPException(404, 'Gallery photo not found')
     gallery_s3_client().delete_object(Bucket=gallery_bucket(), Key=photo.storage_key)
     s.delete(photo); s.commit(); audit(s,name,'Removed gallery photo'); return {'ok':True}
+PREVIEW_DIR = Path('data/previews')
+PREVIEW_EDGE = {'thumb': 360, 'view': 1800}
+def attachment_preview(path: Path, attachment_id: int, size: str) -> Path | None:
+    """A downscaled JPEG (cached on disk) so phones don't pull 4-5 MB originals; None if it can't be made."""
+    target = PREVIEW_DIR / f'{attachment_id}-{size}.jpg'
+    if target.is_file(): return target
+    try:
+        from PIL import Image, ImageOps
+        with Image.open(path) as image:
+            image = ImageOps.exif_transpose(image)
+            image.thumbnail((PREVIEW_EDGE[size], PREVIEW_EDGE[size]), Image.Resampling.LANCZOS)
+            if image.mode not in ('RGB', 'L'): image = image.convert('RGB')
+            PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_suffix('.tmp')
+            image.save(tmp, 'JPEG', quality=82 if size == 'view' else 74, optimize=True, progressive=True)
+            tmp.replace(target)
+        return target
+    except Exception:
+        return None
 async def save_attachment(owner_type, owner_id, file, actor, s):
     owner = s.get(Vendor if owner_type == 'vendor' else Event, owner_id)
     if not owner: raise HTTPException(404,'Owner not found')
@@ -313,18 +332,24 @@ async def add_vendor_attachment(vendor_id:int,file:UploadFile=File(...),name:str
 @app.post('/events/{event_id}/attachments')
 async def add_event_attachment(event_id:int,file:UploadFile=File(...),name:str=Depends(user),s:Session=Depends(db)): return await save_attachment('event',event_id,file,name,s)
 @app.get('/attachments/{attachment_id}')
-def attachment_file(attachment_id:int,_:str=Depends(user),s:Session=Depends(db)):
+def attachment_file(attachment_id:int,size:Literal['original','thumb','view']='original',_:str=Depends(user),s:Session=Depends(db)):
     attachment=s.get(Attachment,attachment_id)
     if not attachment: raise HTTPException(404,'Attachment not found')
     path=Path('data',attachment.storage_path)
     if not path.is_file(): raise HTTPException(404,'Attachment not found')
-    return FileResponse(path,media_type=attachment.mime_type,filename=attachment.filename)
+    # Attachments never change (a new upload gets a new id), so phones may cache them for good.
+    headers={'Cache-Control':'private, max-age=31536000, immutable'}
+    if size != 'original':
+        preview=attachment_preview(path,attachment.id,size)
+        if preview: return FileResponse(preview,media_type='image/jpeg',headers=headers)
+    return FileResponse(path,media_type=attachment.mime_type,filename=attachment.filename,content_disposition_type='inline',headers=headers)
 @app.delete('/attachments/{attachment_id}')
 def delete_attachment(attachment_id:int,name:str=Depends(user),s:Session=Depends(db)):
     attachment=s.get(Attachment,attachment_id)
     if not attachment: raise HTTPException(404,'Attachment not found')
     path=Path('data',attachment.storage_path)
     if path.is_file(): path.unlink()
+    for cached in PREVIEW_DIR.glob(f'{attachment.id}-*.jpg'): cached.unlink(missing_ok=True)
     s.delete(attachment); s.commit(); audit(s,name,'Removed attachment'); return {'ok':True}
 @app.post('/invitations')
 def invite(data:InvitationIn,name:str=Depends(user),s:Session=Depends(db)):
