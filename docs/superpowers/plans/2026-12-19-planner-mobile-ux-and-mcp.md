@@ -123,5 +123,7 @@ So we ship several paths, best first, each falling back to the next:
 
 ## Status
 - Phase 1 live on wedding.skdev.one (2026-12-19), plus receipt previews (thumb/view sizes, 30 s → ~2 s per receipt).
+- Phase 3 (MCP) live 2026-12-19: `api/app/mcp_server.py` (~30 tools), per-person links via `/connectors` (links for Sumit and Puja created; kept outside git), `/upload/<token>` page + curl for photos, fastapi 0.136.3. Not yet built: in-chat upload panel (MCP App) and a planner screen to create/revoke links.
+- Phase 2 live 2026-12-19.
 - Phase 2 built on branch `planner-phase2` (screens in `src/planner/`, payments API, task/guest delete, guest phone/note, organiser RSVP, undo deletes, phone-side photo compression). 31 frontend + 24 API tests, end-to-end run in Chrome; migration rehearsed on a copy of the live DB (totals unchanged). Not deployed yet. Screenshots: `~/work/wedding-planner-screenshots/planner-phase2/`.
 - Phase 1 built on branch `planner-mobile` (viewer, bottom tabs, header, inputs, lists-first on phones, nginx limit synced). Screenshots: `~/work/wedding-planner-screenshots/planner-phase1/`.
