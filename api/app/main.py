@@ -44,6 +44,8 @@ class Vendor(Base):
     __tablename__ = 'vendors'; id: Mapped[int] = mapped_column(primary_key=True); name: Mapped[str] = mapped_column(String); category: Mapped[str] = mapped_column(String); phone: Mapped[str] = mapped_column(String, default=''); side: Mapped[str] = mapped_column(String, default='both'); amount: Mapped[int] = mapped_column(Integer, default=0); paid_amount: Mapped[int] = mapped_column(Integer, default=0)
 class Attachment(Base):
     __tablename__ = 'attachments'; id: Mapped[int] = mapped_column(primary_key=True); owner_type: Mapped[str] = mapped_column(String); owner_id: Mapped[int] = mapped_column(Integer); filename: Mapped[str] = mapped_column(String); mime_type: Mapped[str] = mapped_column(String); storage_path: Mapped[str] = mapped_column(String, unique=True); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+class Payment(Base):
+    __tablename__ = 'payments'; id: Mapped[int] = mapped_column(primary_key=True); vendor_id: Mapped[int] = mapped_column(ForeignKey('vendors.id')); amount: Mapped[int] = mapped_column(Integer); paid_on: Mapped[date|None] = mapped_column(Date, nullable=True); note: Mapped[str] = mapped_column(String, default=''); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 class GalleryPhoto(Base):
     __tablename__ = 'gallery_photos'; id: Mapped[int] = mapped_column(primary_key=True); event_id: Mapped[int] = mapped_column(ForeignKey('events.id')); filename: Mapped[str] = mapped_column(String); mime_type: Mapped[str] = mapped_column(String); size_bytes: Mapped[int] = mapped_column(Integer); storage_key: Mapped[str] = mapped_column(String, unique=True); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
@@ -52,8 +54,10 @@ class TaskIn(BaseModel): title: str = Field(min_length=1, max_length=200); assig
 class TaskUpdateIn(BaseModel): title: str|None = Field(default=None, min_length=1, max_length=200); assignee_name: str|None = None; due_date: date|None = None; event_id: int|None = None; status: Literal['open','done']|None = None
 class GuestIn(BaseModel): name: str = Field(min_length=1, max_length=160); side: Literal['bride','groom'] = 'groom'; phone: str|None = None; note: str = ''
 class InvitationIn(BaseModel): guest_id: int; all_events: bool = False; event_ids: list[int] = []
-class GuestUpdateIn(BaseModel): name: str = Field(min_length=1, max_length=160); side: Literal['bride','groom']; all_events: bool = False; event_ids: list[int] = []
-class VendorIn(BaseModel): name: str = Field(min_length=1, max_length=160); category: str = Field(min_length=1, max_length=80); phone: str = Field(default='', max_length=60); side: Literal['bride','groom','both'] = 'both'; amount: int = Field(ge=0); paid_amount: int = Field(ge=0)
+class GuestUpdateIn(BaseModel): name: str = Field(min_length=1, max_length=160); side: Literal['bride','groom']; all_events: bool = False; event_ids: list[int] = []; phone: str|None = Field(default=None, max_length=60); note: str|None = Field(default=None, max_length=1000)
+class VendorIn(BaseModel): name: str = Field(min_length=1, max_length=160); category: str = Field(min_length=1, max_length=80); phone: str = Field(default='', max_length=60); side: Literal['bride','groom','both'] = 'both'; amount: int = Field(ge=0); paid_amount: int|None = Field(default=None, ge=0)
+class PaymentIn(BaseModel): amount: int = Field(gt=0, le=100_000_000); paid_on: date|None = None; note: str = Field(default='', max_length=200)
+class GuestRsvpIn(BaseModel): statuses: dict[int, Literal['pending','accepted','declined']]; counts: dict[int, int] = {}
 class EventIn(BaseModel): name: str = Field(min_length=1, max_length=120); date: date; time_note: str = Field(default='', max_length=120); venue: str = Field(default='', max_length=200); side: Literal['bride','groom','both'] = 'both'
 class RsvpIn(BaseModel): statuses: dict[int, Literal['pending','accepted','declined']]; counts: dict[int, int] = {}; note: str|None = Field(default=None, max_length=1000)
 class GalleryFileIn(BaseModel): filename: str = Field(min_length=1, max_length=255); mime_type: Literal['image/jpeg','image/png','image/webp']; size_bytes: int = Field(gt=0, le=25 * 1024 * 1024)
@@ -89,6 +93,11 @@ def startup():
             for event in s.scalars(select(Event)): event.side = 'groom' if event.slug == 'reception' else 'both'
             s.commit()
         dedupe_invitation_events(s)
+        # Payment history: a vendor's earlier "paid so far" becomes one undated opening payment.
+        for vendor in s.scalars(select(Vendor)):
+            if vendor.paid_amount > 0 and not s.scalar(select(Payment.id).where(Payment.vendor_id == vendor.id).limit(1)):
+                s.add(Payment(vendor_id=vendor.id, amount=vendor.paid_amount, paid_on=None, note='Paid before payment history'))
+        s.commit()
         if not s.scalar(select(Event.id).limit(1)):
             s.add_all([Event(slug=a,name=b,event_date=date.fromisoformat(c),time_note=d) for a,b,c,d in EVENTS]); s.commit()
 def dedupe_invitation_events(s):
@@ -114,7 +123,14 @@ def audit(s, actor, action): s.add(Activity(actor=actor,action=action)); s.commi
 def attachment_json(a): return {'id':a.id,'filename':a.filename,'mime_type':a.mime_type,'url':f'/attachments/{a.id}'}
 def attachments_json(s, owner_type, owner_id): return [attachment_json(a) for a in s.scalars(select(Attachment).where(Attachment.owner_type == owner_type, Attachment.owner_id == owner_id).order_by(Attachment.created_at))]
 def event_json(e,s): return {'id':e.id,'slug':e.slug,'name':e.name,'date':e.event_date.isoformat(),'time_note':e.time_note,'venue':e.venue,'side':e.side,'attachments':attachments_json(s,'event',e.id)}
-def vendor_json(v,s): return {'id':v.id,'name':v.name,'category':v.category,'phone':v.phone,'side':v.side,'amount':v.amount,'paid_amount':v.paid_amount,'attachments':attachments_json(s,'vendor',v.id)}
+def payment_json(p): return {'id':p.id,'vendor_id':p.vendor_id,'amount':p.amount,'paid_on':p.paid_on.isoformat() if p.paid_on else None,'note':p.note}
+def vendor_payments(s, vendor_id):
+    rows=list(s.scalars(select(Payment).where(Payment.vendor_id==vendor_id)))
+    return sorted(rows, key=lambda p: (p.paid_on is None, -(p.paid_on.toordinal() if p.paid_on else 0), -p.id))
+def sync_paid(s, vendor):
+    vendor.paid_amount=max(0, sum(p.amount for p in s.scalars(select(Payment).where(Payment.vendor_id==vendor.id))))
+def vendor_json(v,s): return {'id':v.id,'name':v.name,'category':v.category,'phone':v.phone,'side':v.side,'amount':v.amount,'paid_amount':v.paid_amount,'payments':[payment_json(p) for p in vendor_payments(s,v.id)],'attachments':attachments_json(s,'vendor',v.id)}
+def rupees(n): return '₹'+f'{n:,}'
 def event_slug(name): return re.sub(r'[^a-z0-9]+','-',name.lower()).strip('-') or 'function'
 GALLERY_PREFIX = 'wedding-photos'
 GALLERY_ALLOWED = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp'}
@@ -188,6 +204,11 @@ def update_task(task_id:int,data:TaskUpdateIn,name:str=Depends(user),s:Session=D
     if not t: raise HTTPException(404,'Task not found')
     for key,value in data.model_dump(exclude_unset=True).items(): setattr(t,key,value)
     s.commit();audit(s,name,f'Updated task: {t.title}');return {'id':t.id,'title':t.title,'status':t.status}
+@app.delete('/tasks/{task_id}')
+def delete_task(task_id:int,name:str=Depends(user),s:Session=Depends(db)):
+    t=s.get(Task,task_id)
+    if not t: raise HTTPException(404,'Task not found')
+    title=t.title; s.delete(t); s.commit(); audit(s,name,f'Removed task: {title}'); return {'ok':True}
 @app.get('/guests')
 def guests(_:str=Depends(user),s:Session=Depends(db)):
     result=[]
@@ -208,6 +229,8 @@ def update_guest(guest_id:int,data:GuestUpdateIn,name:str=Depends(user),s:Sessio
     ids=[event.id for event in s.scalars(select(Event))] if data.all_events else data.event_ids
     if not ids: raise HTTPException(422,'Select at least one event')
     guest.name=data.name; guest.side=data.side
+    if data.phone is not None: guest.phone=data.phone.strip() or None
+    if data.note is not None: guest.note=data.note.strip()
     # Keep the guest's existing link working: reuse the newest invitation, fold any older ones into it, and only add/remove event rows.
     invitations=list(s.scalars(select(Invitation).where(Invitation.guest_id == guest.id).order_by(Invitation.id)))
     if invitations: invitation=invitations[-1]
@@ -221,6 +244,22 @@ def update_guest(guest_id:int,data:GuestUpdateIn,name:str=Depends(user),s:Sessio
         if old.id != invitation.id: s.delete(old)
     s.add_all([InvitationEvent(invitation_id=invitation.id,event_id=event_id) for event_id in wanted - set(kept)]); s.commit(); audit(s,name,f'Updated guest: {guest.name}')
     return {'id':guest.id,'name':guest.name,'side':guest.side,'phone':guest.phone,'note':guest.note,'all_events':data.all_events,'event_ids':sorted(wanted),'token':invitation.token}
+@app.delete('/guests/{guest_id}')
+def delete_guest(guest_id:int,name:str=Depends(user),s:Session=Depends(db)):
+    guest=s.get(Guest,guest_id)
+    if not guest: raise HTTPException(404,'Guest not found')
+    for invitation in s.scalars(select(Invitation).where(Invitation.guest_id == guest.id)):
+        for row in s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id == invitation.id)): s.delete(row)
+        s.delete(invitation)
+    guest_name=guest.name; s.delete(guest); s.commit(); audit(s,name,f'Removed guest: {guest_name}'); return {'ok':True}
+@app.put('/guests/{guest_id}/rsvp')
+def set_guest_rsvp(guest_id:int,data:GuestRsvpIn,name:str=Depends(user),s:Session=Depends(db)):
+    guest=s.get(Guest,guest_id)
+    if not guest: raise HTTPException(404,'Guest not found')
+    invitation=s.scalar(select(Invitation).where(Invitation.guest_id == guest.id).order_by(Invitation.id.desc()).limit(1))
+    if not invitation: raise HTTPException(422,'Invite this guest to a function first')
+    apply_rsvp(s, invitation, data.statuses, data.counts); s.commit()
+    audit(s,name,f'Recorded RSVP for {guest.name}'); return {'ok':True}
 @app.get('/guest-summary')
 def guest_summary(_:str=Depends(user),s:Session=Depends(db)):
     guests = list(s.scalars(select(Guest)))
@@ -233,12 +272,17 @@ def guest_summary(_:str=Depends(user),s:Session=Depends(db)):
 def vendors(_:str=Depends(user),s:Session=Depends(db)): return [vendor_json(v,s) for v in s.scalars(select(Vendor).order_by(Vendor.name))]
 @app.post('/vendors')
 def add_vendor(data:VendorIn,name:str=Depends(user),s:Session=Depends(db)):
-    vendor=Vendor(**data.model_dump()); s.add(vendor); s.commit(); s.refresh(vendor); audit(s,name,f'Added vendor: {vendor.name}'); return vendor_json(vendor,s)
+    fields=data.model_dump(exclude={'paid_amount'}); vendor=Vendor(**fields, paid_amount=0); s.add(vendor); s.flush()
+    if data.paid_amount: s.add(Payment(vendor_id=vendor.id, amount=data.paid_amount, paid_on=None, note='Paid when added')); s.flush(); sync_paid(s, vendor)
+    s.commit(); s.refresh(vendor); audit(s,name,f'Added vendor: {vendor.name}'); return vendor_json(vendor,s)
 @app.patch('/vendors/{vendor_id}')
 def update_vendor(vendor_id:int,data:VendorIn,name:str=Depends(user),s:Session=Depends(db)):
     vendor=s.get(Vendor,vendor_id)
     if not vendor: raise HTTPException(404,'Vendor not found')
-    for key,value in data.model_dump().items(): setattr(vendor,key,value)
+    for key,value in data.model_dump(exclude={'paid_amount'}).items(): setattr(vendor,key,value)
+    if data.paid_amount is not None and data.paid_amount != vendor.paid_amount:
+        # Older screens edit the total directly; keep history consistent with an adjustment entry.
+        s.add(Payment(vendor_id=vendor.id, amount=data.paid_amount - vendor.paid_amount, paid_on=None, note='Adjusted total')); s.flush(); sync_paid(s, vendor)
     s.commit(); audit(s,name,f'Updated vendor: {vendor.name}'); return vendor_json(vendor,s)
 @app.delete('/vendors/{vendor_id}')
 def delete_vendor(vendor_id:int,name:str=Depends(user),s:Session=Depends(db)):
@@ -248,7 +292,27 @@ def delete_vendor(vendor_id:int,name:str=Depends(user),s:Session=Depends(db)):
         path=Path('data',attachment.storage_path)
         if path.is_file(): path.unlink()
         s.delete(attachment)
+    for payment in s.scalars(select(Payment).where(Payment.vendor_id == vendor.id)): s.delete(payment)
     vendor_name=vendor.name; s.delete(vendor); s.commit(); audit(s,name,f'Removed vendor: {vendor_name}'); return {'ok':True}
+@app.post('/vendors/{vendor_id}/payments')
+def add_payment(vendor_id:int,data:PaymentIn,name:str=Depends(user),s:Session=Depends(db)):
+    vendor=s.get(Vendor,vendor_id)
+    if not vendor: raise HTTPException(404,'Vendor not found')
+    s.add(Payment(vendor_id=vendor.id, **data.model_dump())); s.flush(); sync_paid(s, vendor); s.commit()
+    audit(s,name,f'Recorded {rupees(data.amount)} for {vendor.name}'); return vendor_json(vendor,s)
+@app.patch('/payments/{payment_id}')
+def update_payment(payment_id:int,data:PaymentIn,name:str=Depends(user),s:Session=Depends(db)):
+    payment=s.get(Payment,payment_id)
+    if not payment: raise HTTPException(404,'Payment not found')
+    for key,value in data.model_dump().items(): setattr(payment,key,value)
+    vendor=s.get(Vendor,payment.vendor_id); s.flush(); sync_paid(s, vendor); s.commit()
+    audit(s,name,f'Updated a payment for {vendor.name}'); return vendor_json(vendor,s)
+@app.delete('/payments/{payment_id}')
+def delete_payment(payment_id:int,name:str=Depends(user),s:Session=Depends(db)):
+    payment=s.get(Payment,payment_id)
+    if not payment: raise HTTPException(404,'Payment not found')
+    vendor=s.get(Vendor,payment.vendor_id); s.delete(payment); s.flush(); sync_paid(s, vendor); s.commit()
+    audit(s,name,f'Removed a payment for {vendor.name}'); return vendor_json(vendor,s)
 @app.get('/budget-summary')
 def budget_summary(_:str=Depends(user),s:Session=Depends(db)):
     vendors=list(s.scalars(select(Vendor))); planned=sum(v.amount for v in vendors); paid=sum(v.paid_amount for v in vendors)
@@ -357,6 +421,13 @@ def invite(data:InvitationIn,name:str=Depends(user),s:Session=Depends(db)):
     ids=[e.id for e in s.scalars(select(Event))] if data.all_events else list(dict.fromkeys(data.event_ids))
     if not ids: raise HTTPException(422,'Select at least one event')
     i=Invitation(guest_id=data.guest_id,token=uuid4().hex,all_events=data.all_events);s.add(i);s.flush();s.add_all([InvitationEvent(invitation_id=i.id,event_id=x) for x in ids]);s.commit();audit(s,name,'Created invitation');return {'id':i.id,'token':i.token}
+def apply_rsvp(s, invitation, statuses, counts):
+    rows=s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id==invitation.id)).all(); allowed={r.event_id:r for r in rows}
+    if not set(statuses).issubset(allowed) or not set(counts).issubset(allowed): raise HTTPException(403,'Event not invited')
+    if any(c < 0 or c > MAX_PARTY for c in counts.values()): raise HTTPException(422,f'Party size must be between 0 and {MAX_PARTY}')
+    for event_id,status in statuses.items():
+        row=allowed[event_id]; row.status=status
+        row.guests_count=(counts.get(event_id) or 1) if status=='accepted' else 0
 @app.get('/rsvp/{token}')
 def get_rsvp(token:str,s:Session=Depends(db)):
     i=s.scalar(select(Invitation).where(Invitation.token==token));
@@ -368,12 +439,7 @@ def get_rsvp(token:str,s:Session=Depends(db)):
 def post_rsvp(token:str,data:RsvpIn,s:Session=Depends(db)):
     i=s.scalar(select(Invitation).where(Invitation.token==token));
     if not i: raise HTTPException(404,'Invitation not found')
-    rows=s.scalars(select(InvitationEvent).where(InvitationEvent.invitation_id==i.id)).all(); allowed={r.event_id:r for r in rows}
-    if not set(data.statuses).issubset(allowed) or not set(data.counts).issubset(allowed): raise HTTPException(403,'Event not invited')
-    if any(c < 0 or c > MAX_PARTY for c in data.counts.values()): raise HTTPException(422,f'Party size must be between 0 and {MAX_PARTY}')
-    for event_id,status in data.statuses.items():
-        row=allowed[event_id]; row.status=status
-        row.guests_count=(data.counts.get(event_id) or 1) if status=='accepted' else 0
+    apply_rsvp(s, i, data.statuses, data.counts)
     guest=s.get(Guest,i.guest_id)
     if data.note is not None: guest.note=data.note.strip()
     s.commit(); audit(s,guest.name,f'RSVP from {guest.name}'); return {'ok':True}
