@@ -5,12 +5,21 @@ import {
   ChevronRight,
   CircleDollarSign,
   Copy,
+  Globe,
+  Home,
+  Images,
+  ListChecks,
+  LogOut,
+  Menu,
   MessageCircle,
   Pencil,
   Plus,
   Trash2,
   UsersRound,
+  Wallet,
 } from "lucide-react";
+import { PhotoViewer, type ViewerPhoto } from "./components/PhotoViewer";
+import { MoneyInput } from "./components/MoneyInput";
 import couplePhoto from "./assets/sumit-puja-wedding.jpg";
 import { EventIcon, type EventIconKind } from "./components/EventIcon";
 import {
@@ -132,6 +141,7 @@ export default function App() {
     "public",
   );
   const [authChecked, setAuthChecked] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [tasks, setTasks] = useState<UiTask[]>([]);
   const [events, setEvents] = useState<ApiEvent[]>([]);
   const [draft, setDraft] = useState("");
@@ -177,6 +187,21 @@ export default function App() {
     } catch (e) {
       setError((e as Error).message);
     }
+  };
+  const goTo = (target: string) => {
+    setPage(target);
+    setMoreOpen(false);
+    window.scrollTo(0, 0);
+  };
+  const logout = async () => {
+    setMoreOpen(false);
+    try {
+      await api.logout();
+    } catch {
+      /* the cookie may already be gone */
+    }
+    setSignedIn(false);
+    setEntryView("login");
   };
   const addTask = async () => {
     if (!draft.trim()) return;
@@ -245,18 +270,17 @@ export default function App() {
         </div>
       </aside>
       <main className="workspace">
-        <Hero setPage={setPage} />
-        <div className="mobile-nav">
-          {nav.map((item) => (
-            <button
-              key={item}
-              onClick={() => setPage(item)}
-              className={page === item ? "selected" : ""}
-            >
-              {item}
-            </button>
-          ))}
-        </div>
+        <header className="planner-top">
+          <span className="planner-mono" aria-hidden="true">
+            S <i>&amp;</i> P
+          </span>
+          <h1>{page}</h1>
+          {days !== null && (
+            <span className="days-chip" title={wedding ? fullDate(wedding.date) : undefined}>
+              {days} {days === 1 ? "day" : "days"}
+            </span>
+          )}
+        </header>
         {page === "Today" ? (
           <Dashboard
             days={days}
@@ -282,39 +306,59 @@ export default function App() {
           <BudgetManager />
         )}
       </main>
+      <nav className="tabbar" aria-label="Planner sections">
+        {TABS.map(({ page: target, label, Icon }) => (
+          <button
+            key={target}
+            type="button"
+            className={page === target && !moreOpen ? "on" : ""}
+            aria-current={page === target ? "page" : undefined}
+            onClick={() => goTo(target)}
+          >
+            <Icon size={22} aria-hidden="true" />
+            <span>{label}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={moreOpen || MORE_PAGES.includes(page) ? "on" : ""}
+          aria-expanded={moreOpen}
+          aria-haspopup="menu"
+          onClick={() => setMoreOpen((open) => !open)}
+        >
+          <Menu size={22} aria-hidden="true" />
+          <span>More</span>
+        </button>
+      </nav>
+      {moreOpen && (
+        <div className="more-backdrop" onClick={() => setMoreOpen(false)}>
+          <div className="more-sheet" role="menu" aria-label="More sections" onClick={(e) => e.stopPropagation()}>
+            <button type="button" role="menuitem" onClick={() => goTo("Events")}>
+              <CalendarDays size={20} aria-hidden="true" /> Events &amp; venues
+            </button>
+            <button type="button" role="menuitem" onClick={() => goTo("Gallery")}>
+              <Images size={20} aria-hidden="true" /> Photo gallery
+            </button>
+            <button type="button" role="menuitem" onClick={() => goTo("Public invite")}>
+              <Globe size={20} aria-hidden="true" /> Public invite
+            </button>
+            <button type="button" role="menuitem" className="danger" onClick={logout}>
+              <LogOut size={20} aria-hidden="true" /> Log out
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
 
-function Hero({ setPage }: { setPage: (page: string) => void }) {
-  return (
-    <section className="hero">
-      <div className="hero-copy">
-        <p className="eyebrow">Our wedding planner</p>
-        <h1>
-          Sumit <em>&amp;</em> Puja
-        </h1>
-        <p className="hero-sub">
-          Every celebration, guest and detail — one shared place to keep it all easy.
-        </p>
-        <div className="hero-actions">
-          <button className="ghost-button" onClick={() => setPage("Events")}>
-            <CalendarDays size={17} /> View celebrations
-          </button>
-          <button
-            className="ghost-button"
-            onClick={() => setPage("Public invite")}
-          >
-            Public invite <ChevronRight size={16} />
-          </button>
-        </div>
-      </div>
-      <div className="hero-art">
-        <img src={couplePhoto} alt="Sumit and Puja in their wedding outfits" />
-      </div>
-    </section>
-  );
-}
+const TABS = [
+  { page: "Today", label: "Today", Icon: Home },
+  { page: "Tasks", label: "Tasks", Icon: ListChecks },
+  { page: "Guests & RSVPs", label: "Guests", Icon: UsersRound },
+  { page: "Budget & vendors", label: "Budget", Icon: Wallet },
+];
+const MORE_PAGES = ["Events", "Gallery"];
 
 function weekRange(events: ApiEvent[]) {
   if (!events.length) return "Dates to follow";
@@ -553,7 +597,6 @@ function EventManager({
     }
   };
   const removeAttachment = async (id: number) => {
-    if (!window.confirm("Remove this venue image?")) return;
     try {
       await api.deleteAttachment(id);
       await refresh();
@@ -668,6 +711,8 @@ function EventManager({
                 <AttachmentGallery
                   attachments={event.attachments}
                   label="Venue images"
+                  title={event.name}
+                  caption={eventDate(event.date)}
                   onRemove={removeAttachment}
                 />
                 <label className="image-upload">
@@ -706,32 +751,49 @@ function EventManager({
 function AttachmentGallery({
   attachments,
   label,
+  title,
+  caption,
   onRemove,
 }: {
   attachments: Attachment[];
   label: string;
-  onRemove: (id: number) => void;
+  title?: string;
+  caption?: string;
+  onRemove: (id: number) => Promise<void> | void;
 }) {
+  const [open, setOpen] = useState<number | null>(null);
   if (!attachments.length) return null;
+  const photos: ViewerPhoto[] = attachments.map((a) => ({
+    id: a.id,
+    src: api.attachmentUrl(a.url),
+    filename: a.filename,
+  }));
   return (
-    <div className="attachment-gallery" aria-label={label}>
-      {attachments.map((attachment) => (
-        <figure key={attachment.id}>
-          <img
-            src={api.attachmentUrl(attachment.url)}
-            alt={attachment.filename}
-          />
+    <>
+      <div className="attachment-gallery" aria-label={label}>
+        {photos.map((photo, index) => (
           <button
+            key={photo.id}
             type="button"
-            onClick={() => onRemove(attachment.id)}
-            aria-label={`Remove ${attachment.filename}`}
-            title="Remove image"
+            className="attachment-thumb"
+            onClick={() => setOpen(index)}
+            aria-label={`View ${photo.filename}`}
           >
-            <Trash2 size={12} />
+            <img src={photo.src} alt={photo.filename} loading="lazy" />
           </button>
-        </figure>
-      ))}
-    </div>
+        ))}
+      </div>
+      {open !== null && (
+        <PhotoViewer
+          photos={photos}
+          startIndex={open}
+          title={title}
+          caption={caption}
+          onClose={() => setOpen(null)}
+          onDelete={(photo) => onRemove(photo.id)}
+        />
+      )}
+    </>
   );
 }
 
@@ -1169,7 +1231,6 @@ function BudgetManager() {
     }
   };
   const removeAttachment = async (id: number) => {
-    if (!window.confirm("Remove this receipt image?")) return;
     try {
       await api.deleteAttachment(id);
       await load();
@@ -1263,23 +1324,11 @@ function BudgetManager() {
           </label>
           <label>
             Total cost (₹)
-            <input
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              type="number"
-              min="0"
-              required
-            />
+            <MoneyInput value={amount} onChange={setAmount} required />
           </label>
           <label>
             Paid so far (₹)
-            <input
-              value={paid}
-              onChange={(e) => setPaid(e.target.value)}
-              type="number"
-              min="0"
-              required
-            />
+            <MoneyInput value={paid} onChange={setPaid} required />
           </label>
           <div className="guest-form-actions">
             <button className="add-button" type="submit" disabled={savePhase !== null}>
@@ -1318,6 +1367,8 @@ function BudgetManager() {
                 <AttachmentGallery
                   attachments={v.attachments}
                   label="Receipt images"
+                  title={v.name}
+                  caption={`${money(v.paid_amount)} paid of ${money(v.amount)}`}
                   onRemove={removeAttachment}
                 />
                 <label className="image-upload" aria-busy={uploadingVendorId === v.id}>
@@ -1389,9 +1440,9 @@ function GalleryManager({ events }: { events: ApiEvent[] }) {
     } catch (e) { setError((e as Error).message); }
     finally { setBusy(false); }
   };
-  const remove = async (photo: GalleryPhoto) => {
-    if (!window.confirm(`Remove ${photo.filename} from the public gallery?`)) return;
-    try { await api.deleteGalleryPhoto(photo.id); await load(); } catch (e) { setError((e as Error).message); }
+  const [viewing, setViewing] = useState<{ eventId: number; index: number } | null>(null);
+  const remove = async (photoId: number) => {
+    try { await api.deleteGalleryPhoto(photoId); await load(); } catch (e) { setError((e as Error).message); }
   };
   const grouped = events.map((event) => ({ event, photos: photos.filter((photo) => photo.event_id === event.id) }));
   return <section className="gallery-manager">
@@ -1403,6 +1454,11 @@ function GalleryManager({ events }: { events: ApiEvent[] }) {
       {busy && <div className="upload-progress" aria-live="polite">{Object.entries(progress).map(([name, value]) => <span key={name}><small>{name}</small><i><b style={{ width: `${value}%` }} /></i><em>{value}%</em></span>)}</div>}
       {error && <p className="form-error" role="alert">{error}</p>}
     </div>
-    <div className="planner-albums">{grouped.map(({ event, photos: eventPhotos }) => <article key={event.id}><div><h3>{event.name}</h3><small>{eventPhotos.length} published photo{eventPhotos.length === 1 ? "" : "s"}</small></div>{eventPhotos.length ? <div className="planner-photo-grid">{eventPhotos.map((photo) => <figure key={photo.id}><img src={photo.url} alt={photo.filename} /><button onClick={() => remove(photo)} aria-label={`Remove ${photo.filename}`}><Trash2 size={13} /></button></figure>)}</div> : <p className="empty-state">No photos published yet.</p>}</article>)}</div>
+    <div className="planner-albums">{grouped.map(({ event, photos: eventPhotos }) => <article key={event.id}><div><h3>{event.name}</h3><small>{eventPhotos.length} published photo{eventPhotos.length === 1 ? "" : "s"}</small></div>{eventPhotos.length ? <div className="planner-photo-grid">{eventPhotos.map((photo, index) => <button type="button" key={photo.id} className="attachment-thumb" onClick={() => setViewing({ eventId: event.id, index })} aria-label={`View ${photo.filename}`}><img src={photo.url} alt={photo.filename} loading="lazy" /></button>)}</div> : <p className="empty-state">No photos published yet.</p>}</article>)}</div>
+    {viewing && (() => {
+      const album = grouped.find((g) => g.event.id === viewing.eventId);
+      const albumPhotos: ViewerPhoto[] = (album?.photos ?? []).map((p) => ({ id: p.id, src: p.url, filename: p.filename }));
+      return <PhotoViewer photos={albumPhotos} startIndex={viewing.index} title={album?.event.name ?? "Gallery"} caption="Public gallery" onClose={() => setViewing(null)} onDelete={(photo) => remove(photo.id)} />;
+    })()}
   </section>;
 }
