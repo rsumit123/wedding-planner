@@ -122,4 +122,6 @@ So we ship several paths, best first, each falling back to the next:
 5. **Order:** planner first (Phase 1 → 2), then MCP (Phase 3). Image upload from chat is a must-have → spike first in Phase 3.
 
 ## Status
+- Phase 1 live on wedding.skdev.one (2026-12-19), plus receipt previews (thumb/view sizes, 30 s → ~2 s per receipt).
+- Phase 2 built on branch `planner-phase2` (screens in `src/planner/`, payments API, task/guest delete, guest phone/note, organiser RSVP, undo deletes, phone-side photo compression). 31 frontend + 24 API tests, end-to-end run in Chrome; migration rehearsed on a copy of the live DB (totals unchanged). Not deployed yet. Screenshots: `~/work/wedding-planner-screenshots/planner-phase2/`.
 - Phase 1 built on branch `planner-mobile` (viewer, bottom tabs, header, inputs, lists-first on phones, nginx limit synced). Screenshots: `~/work/wedding-planner-screenshots/planner-phase1/`.
