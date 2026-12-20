@@ -24,7 +24,8 @@ import app.main as core
 _person: contextvars.ContextVar[str | None] = contextvars.ContextVar('wedding_connector_person', default=None)
 ALLOWED_HOSTS = ['wedding-api.skdev.one', 'wedding-api.skdev.one:*', 'localhost', 'localhost:*', '127.0.0.1', '127.0.0.1:*', 'testserver']
 
-INSTRUCTIONS = """Sumit & Puja's wedding planner (Indian wedding, Feb 2027): functions/events, tasks, guests with personal invite links and RSVPs, vendors with payments and receipt photos.
+INSTRUCTIONS = """Sumit & Puja's wedding planner (Indian wedding, Feb 2027): functions/events, tasks, guests with personal invite links and RSVPs, vendors with payments and receipt photos, and shared notes (family info, ideas, to-buy lists).
+- Notes hold private family details: use them when asked, keep their content inside this conversation, and prefer update_note(append=...) to add to an existing note instead of creating duplicates.
 - Amounts are Indian rupees (₹). Dates are YYYY-MM-DD; "today" means India time.
 - Look things up before changing them (list_* / get_*). Tools accept an id or a (partial) name for vendors, guests and functions.
 - Before any delete_* call, say exactly what will be deleted and get a clear yes. Other edits can go ahead when the user asked for them.
@@ -395,6 +396,64 @@ def build_mcp() -> MCPServer:
     def delete_payment(payment_id: int) -> str:
         """Remove a payment entry (confirm first)."""
         r = _write(core.delete_payment, payment_id); return 'Removed. ' + _vendor_text(r)
+
+    # ---------------- notes (free text; family info, ideas, to-buy lists) ----------------
+    CATS = {'family': 'Family info', 'ideas': 'Ideas', 'shopping': 'To buy', 'other': 'Other'}
+
+    def _cat(c: str) -> str:
+        key = {'family info': 'family', 'family': 'family', 'idea': 'ideas', 'ideas': 'ideas', 'to buy': 'shopping', 'shopping': 'shopping',
+               'buy': 'shopping', 'other': 'other'}.get(c.strip().lower())
+        if not key: raise ToolError('category must be one of: family, ideas, shopping (to buy), other')
+        return key
+
+    def _note(ref):
+        with core.SessionLocal() as s:
+            items = core.notes(search='', category='', _='claude', s=s)
+        return _resolve(items, ref, 'note', label=lambda n: n['title'])
+
+    def _note_head(n: dict) -> str:
+        return f"#{n['id']} {'📌 ' if n['pinned'] else ''}{n['title']} [{CATS[n['category']]}] — updated {n['updated_at'][:10]} by {n['updated_by'] or 'someone'}"
+
+    @mcp.tool()
+    def list_notes(category: str = '', search: str = '') -> str:
+        """Shared notes (pinned first). category: family | ideas | shopping | other. search matches title and text. Shows the first line of each."""
+        with core.SessionLocal() as s:
+            items = core.notes(search=search, category=_cat(category) if category else '', _='claude', s=s)
+        return '\n'.join(_note_head(n) + (f"\n    {n['body'].strip().splitlines()[0][:140]}" if n['body'].strip() else '') for n in items) or 'No notes match.'
+
+    @mcp.tool()
+    def read_note(note: str) -> str:
+        """Full text of one note (id or title)."""
+        n = _note(note)
+        return _note_head(n) + '\n\n' + (n['body'] or '(empty)')
+
+    @mcp.tool()
+    def add_note(title: str, text: str = '', category: str = 'other', pinned: bool = False) -> str:
+        """Create a shared note. category: family (personal family info), ideas, shopping (to-buy list) or other."""
+        n = _write(core.add_note, _model(core.NoteIn, title=title, body=text, category=_cat(category), pinned=pinned))
+        return 'Saved ' + _note_head(n)
+
+    @mcp.tool()
+    def update_note(note: str, append: str = '', text: str = '', title: str = '', category: str = '', pinned: bool | None = None) -> str:
+        """Change a note (id or title). append adds lines at the end (preferred for lists); text REPLACES the whole body — read_note first and keep what should stay."""
+        n = _note(note)
+        fields: dict = {}
+        if append:
+            fields['body'] = (n['body'].rstrip() + '\n' if n['body'].strip() else '') + append.strip()
+        if text:
+            if append: raise ToolError('Use either append or text, not both.')
+            fields['body'] = text
+        if title: fields['title'] = title
+        if category: fields['category'] = _cat(category)
+        if pinned is not None: fields['pinned'] = pinned
+        if not fields: raise ToolError('Nothing to change.')
+        r = _write(core.update_note, n['id'], _model(core.NoteUpdateIn, **fields))
+        return 'Updated ' + _note_head(r)
+
+    @mcp.tool()
+    def delete_note(note: str) -> str:
+        """Delete a note (confirm with the user first — the text is gone for good)."""
+        n = _note(note); _write(core.delete_note, n['id']); return f"Deleted note {n['title']}."
 
     # ---------------- photos ----------------
     def _owner(vendor: str, function: str) -> tuple[str, int, str]:

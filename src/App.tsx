@@ -7,12 +7,14 @@ import {
   ListChecks,
   LogOut,
   Menu,
+  NotebookPen,
   UsersRound,
   Wallet,
 } from "lucide-react";
 import { Budget } from "./planner/Budget";
 import { Events } from "./planner/Events";
 import { Gallery } from "./planner/Gallery";
+import { Notes } from "./planner/Notes";
 import { Guests } from "./planner/Guests";
 import { Tasks } from "./planner/Tasks";
 import { Today } from "./planner/Today";
@@ -35,6 +37,7 @@ const nav = [
   "Guests & RSVPs",
   "Budget & vendors",
   "Gallery",
+  "Notes",
   "Public invite",
 ];
 
@@ -110,6 +113,7 @@ export default function App() {
   );
   const [authChecked, setAuthChecked] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [noteToOpen, setNoteToOpen] = useState<number | null>(null);
   const [tasks, setTasks] = useState<ApiTask[]>([]);
   const [events, setEvents] = useState<ApiEvent[]>([]);
   const [signedIn, setSignedIn] = useState(false);
@@ -235,7 +239,7 @@ export default function App() {
         </header>
         {error && <p className="p-error p-screen-error" role="alert">{error}</p>}
         {page === "Today" ? (
-          <Today tasks={tasks} events={events} reloadTasks={reloadTasks} go={goTo} />
+          <Today tasks={tasks} events={events} reloadTasks={reloadTasks} go={goTo} openNote={(id) => { setNoteToOpen(id); goTo("Notes"); }} />
         ) : page === "Tasks" ? (
           <Tasks tasks={tasks} events={events} reload={reloadTasks} />
         ) : page === "Events" ? (
@@ -244,6 +248,8 @@ export default function App() {
           <Guests events={events} />
         ) : page === "Gallery" ? (
           <Gallery events={events} />
+        ) : page === "Notes" ? (
+          <Notes key={noteToOpen ?? "list"} openId={noteToOpen} />
         ) : (
           <Budget />
         )}
@@ -278,6 +284,9 @@ export default function App() {
             <button type="button" role="menuitem" onClick={() => goTo("Events")}>
               <CalendarDays size={20} aria-hidden="true" /> Events &amp; venues
             </button>
+            <button type="button" role="menuitem" onClick={() => { setNoteToOpen(null); goTo("Notes"); }}>
+              <NotebookPen size={20} aria-hidden="true" /> Notes &amp; family info
+            </button>
             <button type="button" role="menuitem" onClick={() => goTo("Gallery")}>
               <Images size={20} aria-hidden="true" /> Photo gallery
             </button>
@@ -301,7 +310,7 @@ const TABS = [
   { page: "Guests & RSVPs", label: "Guests", Icon: UsersRound },
   { page: "Budget & vendors", label: "Budget", Icon: Wallet },
 ];
-const MORE_PAGES = ["Events", "Gallery"];
+const MORE_PAGES = ["Events", "Gallery", "Notes"];
 
 function weekRange(events: ApiEvent[]) {
   if (!events.length) return "Dates to follow";

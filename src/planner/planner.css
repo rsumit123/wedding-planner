@@ -207,3 +207,14 @@ button.p-row { cursor: pointer; }
   background: #1f2a30; color: #fff; font: 500 15px 'DM Sans', sans-serif; box-shadow: 0 8px 24px rgba(0, 0, 0, .25); animation: p-up .2s ease; }
 .p-toast button { min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: var(--c-gold); font: 700 15px 'DM Sans', sans-serif; cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .p-sheet, .p-sheet-backdrop, .p-toast { animation: none; } }
+
+/* notes */
+.p-note { align-items: flex-start; }
+.p-note-preview { font-size: 15px; color: var(--c-ink); opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.p-pin { color: #c8891c; flex: none; }
+.p-note-body { min-height: 260px; line-height: 1.5; }
+.p-pinned { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.p-pinned-card { display: grid; gap: 6px; align-content: start; min-height: 96px; padding: 12px; text-align: left; border-radius: var(--r); border: 1px solid #f0dca8;
+  background: #fffbea; font: inherit; color: var(--c-ink); cursor: pointer; }
+.p-pinned-body { font-size: 14px; color: #5b5040; white-space: pre-line; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.p-segmented button { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

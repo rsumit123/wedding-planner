@@ -1,25 +1,28 @@
 import { useEffect, useState } from "react";
-import { Check, ChevronRight, IndianRupee, UsersRound } from "lucide-react";
+import { Check, ChevronRight, IndianRupee, Pin, UsersRound } from "lucide-react";
 import couplePhoto from "../assets/sumit-puja-wedding.jpg";
-import { api, type Activity, type ApiEvent, type ApiGuest, type ApiTask, type ApiVendor, type BudgetSummary, type RsvpSummaryRow } from "../api";
+import { api, type Activity, type ApiEvent, type ApiGuest, type ApiTask, type ApiVendor, type BudgetSummary, type Note, type RsvpSummaryRow } from "../api";
+import { NOTE_LABEL } from "./Notes";
 import { daysUntil, weddingEvent, weddingStart } from "../invite/dates";
 import { ago, dayDate, daysFromToday, money, shortDate, sortedEvents } from "./format";
 import { useToast } from "./ui";
 
-type Props = { tasks: ApiTask[]; events: ApiEvent[]; reloadTasks: () => Promise<void>; go: (page: string) => void };
+type Props = { tasks: ApiTask[]; events: ApiEvent[]; reloadTasks: () => Promise<void>; go: (page: string) => void; openNote?: (id: number) => void };
 
-export function Today({ tasks, events, reloadTasks, go }: Props) {
+export function Today({ tasks, events, reloadTasks, go, openNote }: Props) {
   const [vendors, setVendors] = useState<ApiVendor[]>([]);
   const [budget, setBudget] = useState<BudgetSummary | null>(null);
   const [rsvp, setRsvp] = useState<RsvpSummaryRow[]>([]);
   const [activity, setActivity] = useState<Activity[]>([]);
   const [guests, setGuests] = useState<ApiGuest[]>([]);
+  const [pinned, setPinned] = useState<Note[]>([]);
   const toast = useToast();
   useEffect(() => {
     api.vendors().then(setVendors).catch(() => undefined);
     api.budgetSummary().then(setBudget).catch(() => undefined);
     api.rsvpSummary().then(setRsvp).catch(() => undefined);
     api.guests().then(setGuests).catch(() => undefined);
+    api.notes().then((n) => setPinned(n.filter((x) => x.pinned).slice(0, 4))).catch(() => undefined);
     api.activity().then((a) => setActivity(a.slice(0, 6))).catch(() => undefined);
   }, []);
 
@@ -94,6 +97,20 @@ export function Today({ tasks, events, reloadTasks, go }: Props) {
         )}
         {!focus.length && !owing.length && !waiting && <p className="p-empty"><Check size={16} /> All caught up.</p>}
       </div>
+
+      {pinned.length > 0 && (
+        <>
+          <div className="p-list-head"><h2>Pinned notes</h2><button type="button" className="p-link" onClick={() => go("Notes")}>All notes</button></div>
+          <div className="p-pinned">
+            {pinned.map((n) => (
+              <button key={n.id} type="button" className="p-pinned-card" onClick={() => (openNote ? openNote(n.id) : go("Notes"))} aria-label={`Open note ${n.title}`}>
+                <span className="p-row-title"><Pin size={13} className="p-pin" aria-hidden="true" />{n.title}</span>
+                <span className="p-pinned-body">{n.body.trim() || NOTE_LABEL[n.category]}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
 
       {activity.length > 0 && (
         <>

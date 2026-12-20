@@ -50,6 +50,8 @@ class Attachment(Base):
     __tablename__ = 'attachments'; id: Mapped[int] = mapped_column(primary_key=True); owner_type: Mapped[str] = mapped_column(String); owner_id: Mapped[int] = mapped_column(Integer); filename: Mapped[str] = mapped_column(String); mime_type: Mapped[str] = mapped_column(String); storage_path: Mapped[str] = mapped_column(String, unique=True); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 class Payment(Base):
     __tablename__ = 'payments'; id: Mapped[int] = mapped_column(primary_key=True); vendor_id: Mapped[int] = mapped_column(ForeignKey('vendors.id')); amount: Mapped[int] = mapped_column(Integer); paid_on: Mapped[date|None] = mapped_column(Date, nullable=True); note: Mapped[str] = mapped_column(String, default=''); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+class Note(Base):
+    __tablename__ = 'notes'; id: Mapped[int] = mapped_column(primary_key=True); title: Mapped[str] = mapped_column(String); body: Mapped[str] = mapped_column(String, default=''); category: Mapped[str] = mapped_column(String, default='other'); pinned: Mapped[bool] = mapped_column(Boolean, default=False); updated_by: Mapped[str] = mapped_column(String, default=''); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow); updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 class ConnectorToken(Base):
     __tablename__ = 'connector_tokens'; id: Mapped[int] = mapped_column(primary_key=True); name: Mapped[str] = mapped_column(String); token_hash: Mapped[str] = mapped_column(String, unique=True); created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 class UploadToken(Base):
@@ -65,6 +67,9 @@ class InvitationIn(BaseModel): guest_id: int; all_events: bool = False; event_id
 class GuestUpdateIn(BaseModel): name: str = Field(min_length=1, max_length=160); side: Literal['bride','groom']; all_events: bool = False; event_ids: list[int] = []; phone: str|None = Field(default=None, max_length=60); note: str|None = Field(default=None, max_length=1000)
 class VendorIn(BaseModel): name: str = Field(min_length=1, max_length=160); category: str = Field(min_length=1, max_length=80); phone: str = Field(default='', max_length=60); side: Literal['bride','groom','both'] = 'both'; amount: int = Field(ge=0); paid_amount: int|None = Field(default=None, ge=0)
 class PaymentIn(BaseModel): amount: int = Field(gt=0, le=100_000_000); paid_on: date|None = None; note: str = Field(default='', max_length=200)
+NoteCategory = Literal['family','ideas','shopping','other']
+class NoteIn(BaseModel): title: str = Field(min_length=1, max_length=120); body: str = Field(default='', max_length=50000); category: NoteCategory = 'other'; pinned: bool = False
+class NoteUpdateIn(BaseModel): title: str|None = Field(default=None, min_length=1, max_length=120); body: str|None = Field(default=None, max_length=50000); category: NoteCategory|None = None; pinned: bool|None = None
 class GuestRsvpIn(BaseModel): statuses: dict[int, Literal['pending','accepted','declined']]; counts: dict[int, int] = {}
 class EventIn(BaseModel): name: str = Field(min_length=1, max_length=120); date: date; time_note: str = Field(default='', max_length=120); venue: str = Field(default='', max_length=200); side: Literal['bride','groom','both'] = 'both'
 class RsvpIn(BaseModel): statuses: dict[int, Literal['pending','accepted','declined']]; counts: dict[int, int] = {}; note: str|None = Field(default=None, max_length=1000)
@@ -481,6 +486,26 @@ def rsvp_summary(_:str=Depends(user),s:Session=Depends(db)):
         rows=list(s.scalars(select(InvitationEvent).where(InvitationEvent.event_id==e.id)))
         result.append({'event_id':e.id,'name':e.name,'date':e.event_date.isoformat(),'accepted':sum(r.status=='accepted' for r in rows),'declined':sum(r.status=='declined' for r in rows),'pending':sum(r.status=='pending' for r in rows),'headcount':sum(r.guests_count for r in rows if r.status=='accepted')})
     return result
+def note_json(n): return {'id':n.id,'title':n.title,'body':n.body,'category':n.category,'pinned':n.pinned,'updated_by':n.updated_by,'created_at':n.created_at.isoformat(),'updated_at':n.updated_at.isoformat()}
+@app.get('/notes')
+def notes(search:str='',category:str='',_:str=Depends(user),s:Session=Depends(db)):
+    rows=s.scalars(select(Note).order_by(Note.pinned.desc(),Note.updated_at.desc())).all()
+    q=search.strip().lower()
+    return [note_json(n) for n in rows if (not category or n.category==category) and (not q or q in n.title.lower() or q in n.body.lower())]
+@app.post('/notes')
+def add_note(data:NoteIn,name:str=Depends(user),s:Session=Depends(db)):
+    n=Note(**data.model_dump(),updated_by=name); n.title=n.title.strip(); s.add(n); s.commit(); s.refresh(n); audit(s,name,f'Added note: {n.title}'); return note_json(n)
+@app.patch('/notes/{note_id}')
+def update_note(note_id:int,data:NoteUpdateIn,name:str=Depends(user),s:Session=Depends(db)):
+    n=s.get(Note,note_id)
+    if not n: raise HTTPException(404,'Note not found')
+    for key,value in data.model_dump(exclude_unset=True, exclude_none=True).items(): setattr(n,key,value.strip() if key=='title' else value)
+    n.updated_by=name; n.updated_at=datetime.utcnow(); s.commit(); audit(s,name,f'Updated note: {n.title}'); return note_json(n)
+@app.delete('/notes/{note_id}')
+def delete_note(note_id:int,name:str=Depends(user),s:Session=Depends(db)):
+    n=s.get(Note,note_id)
+    if not n: raise HTTPException(404,'Note not found')
+    title=n.title; s.delete(n); s.commit(); audit(s,name,f'Removed note: {title}'); return {'ok':True}
 @app.get('/activity')
 def activity(_:str=Depends(user),s:Session=Depends(db)): return [{'actor':a.actor,'action':a.action,'created_at':a.created_at.isoformat()} for a in s.scalars(select(Activity).order_by(Activity.created_at.desc()))]
 
