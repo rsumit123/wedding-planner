@@ -1,0 +1,5 @@
+# The FastAPI backend deploys to the server (Docker), not Vercel. Without this, Vercel turns every
+# api/**/*.py into a serverless function and the Hobby plan caps that at 12 per deployment.
+api/
+deploy/
+docs/
